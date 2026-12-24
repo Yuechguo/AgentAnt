@@ -1,0 +1,335 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"
+     role="img" aria-labelledby="title description" xml:lang="zh-CN">
+  <title id="title">多 Agent 协作与团队知识共享架构</title>
+  <desc id="description">团队每位成员都可拥有多个独立 Agent，选择加入协作群，并把指定能力开放给前端 FDE 及其 Agent。协作请求通过 Proxy 接入通讯群和 MEMDB。右侧的 GitHub agent-ant 仓库、Triage 知识库、项目文档和本地记忆由只读连接器直接导入 MEMDB。模型代理可独立开关，首批后端为 OpenAI、A 和 Token Factory。开启模型代理并获得授权后，可按 Agent 和会话隔离记录 Context 与模型调用 Trace，默认不共享。</desc>
+  <defs>
+    <style>
+      text {
+        font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "WenQuanYi Zen Hei", sans-serif;
+        font-weight: 400;
+        fill: #142d48;
+      }
+      .title { font-size: 43px; font-weight: 700; }
+      .section { font-size: 26px; font-weight: 700; }
+      .heading { font-size: 30px; font-weight: 700; }
+      .name { font-size: 26px; font-weight: 700; }
+      .body { font-size: 22px; fill: #304761; }
+      .detail { font-size: 21px; fill: #425773; }
+      .label { font-size: 20px; font-weight: 700; }
+      .note { font-size: 19px; fill: #435975; }
+      .blue { fill: #205ebc; }
+      .purple { fill: #6042ac; }
+      .green { fill: #087769; }
+      .amber { fill: #91510b; }
+      .gold { fill: #ffcf83; }
+      .backend { font-size: 24px; font-weight: 700; }
+      .white { fill: #fff; }
+      .light { fill: #deecff; }
+      .muted { fill: #a9cffd; }
+      .panel { fill: #fff; stroke: #cfdae8; stroke-width: 2; }
+      .rule { stroke: #dae3ee; stroke-width: 1.6; }
+      .icon { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+      .wire { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3.5; }
+      .query { stroke: #2a6bd3; }
+      .mail { stroke: #7758c5; }
+      .knowledge { stroke: #0c907e; }
+      .model { stroke: #bf761f; stroke-dasharray: 9 8; }
+    </style>
+    <marker id="arrow-blue" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#2a6bd3"/>
+    </marker>
+    <marker id="arrow-purple" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#7758c5"/>
+    </marker>
+    <marker id="arrow-green" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#0c907e"/>
+    </marker>
+    <marker id="arrow-amber" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#bf761f"/>
+    </marker>
+  </defs>
+
+  <rect width="1920" height="1080" fill="#f7f9fc"/>
+  <g id="header">
+    <g transform="translate(64 31)" aria-hidden="true">
+      <path d="M28 10 10 44H48Z" stroke="#6982a6" stroke-width="4" fill="none"/>
+      <circle cx="28" cy="10" r="10" fill="#7758c5"/>
+      <circle cx="10" cy="44" r="10" fill="#2a6bd3"/>
+      <circle cx="48" cy="44" r="10" fill="#0c907e"/>
+    </g>
+    <text x="146" y="75" class="title">多 Agent 协作与团队知识共享架构</text>
+    <g id="legend">
+      <path d="M974 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon query"/>
+      <text x="1032" y="67" class="detail">Agent 接入</text>
+      <path d="M1185 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon mail"/>
+      <text x="1243" y="67" class="detail">群内协作</text>
+      <path d="M1370 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon knowledge"/>
+      <text x="1428" y="67" class="detail">知识导入与检索</text>
+      <path d="M1624 60h43" class="wire model" marker-end="url(#arrow-amber)"/>
+      <text x="1682" y="67" class="detail">可选模型代理</text>
+    </g>
+    <path d="M64 106H1856" class="rule"/>
+    <rect x="64" y="132" width="6" height="26" rx="3" fill="#2a6bd3"/>
+    <text x="84" y="155" class="section">团队成员与前端 FDE</text>
+    <rect x="658" y="132" width="6" height="26" rx="3" fill="#7758c5"/>
+    <text x="678" y="155" class="section">内网协作服务</text>
+    <rect x="1404" y="132" width="6" height="26" rx="3" fill="#0c907e"/>
+    <text x="1424" y="155" class="section">可导入的知识库</text>
+  </g>
+
+  <!-- 左侧：每位成员拥有独立的 Agent，FDE 只使用负责人授权开放的能力。 -->
+  <g id="team-and-fde">
+    <rect x="64" y="178" width="452" height="470" rx="21" class="panel"/>
+    <g id="team-owners">
+      <path d="M65 199Q65 179 85 179H495Q515 179 515 199V282H65Z" fill="#eaf2ff"/>
+      <g transform="translate(89 205)" class="icon query" aria-hidden="true">
+        <circle cx="31" cy="15" r="10" fill="#fff"/>
+        <path d="M13 46c0-21 36-21 36 0Z" fill="#fff"/>
+        <path d="M14 9a8 8 0 0 0 0 16m34-16a8 8 0 0 1 0 16M13 30C6 30 1 35 1 42h6m42-12c7 0 12 5 12 12h-6"/>
+      </g>
+      <text x="171" y="222" class="name blue">团队成员的个人 Agent</text>
+      <text x="171" y="259" class="note">每人可有多个 Agent，分别授权入群</text>
+    </g>
+    <path d="M65 282H515M94 404H486M94 526H486" class="rule"/>
+    <g id="triage-agent">
+      <rect x="92" y="312" width="62" height="62" rx="16" fill="#eaf2ff"/>
+      <g transform="translate(102 322)" class="icon query" aria-hidden="true">
+        <circle cx="17" cy="17" r="14"/>
+        <path d="M27 27 39 39M7 17h5l3-6 5 12 3-6h4"/>
+      </g>
+      <text x="175" y="332" class="name">成员甲 · 故障排查 Agent</text>
+      <text x="175" y="371" class="detail">匹配相似案例，定位故障原因</text>
+    </g>
+    <g id="performance-agent">
+      <rect x="92" y="434" width="62" height="62" rx="16" fill="#eaf2ff"/>
+      <g transform="translate(102 444)" class="icon query" aria-hidden="true">
+        <path d="M5 33a19 19 0 1 1 32 0ZM21 6v5M9 11l3 4m22-4-4 4M3 24h5m26 0h5M21 25l9-11"/>
+        <circle cx="21" cy="25" r="3.4" fill="#2a6bd3"/>
+      </g>
+      <text x="175" y="454" class="name">成员乙 · 性能分析 Agent</text>
+      <text x="175" y="493" class="detail">对比性能基线，解释指标变化</text>
+    </g>
+    <g id="deployment-agent">
+      <rect x="92" y="556" width="62" height="62" rx="16" fill="#eaf2ff"/>
+      <g transform="translate(102 566)" class="icon query" aria-hidden="true">
+        <path d="M21 2 39 12 21 22 3 12ZM3 12v18l18 10 18-10V12M21 22v18M12 7l18 10v7"/>
+      </g>
+      <text x="175" y="576" class="name">成员丙 · 部署支持 Agent</text>
+      <text x="175" y="615" class="detail">核对版本，给出配置建议</text>
+    </g>
+    <g id="fde-access">
+      <path d="M170 657V708" class="wire query" marker-end="url(#arrow-blue)"/>
+      <text x="194" y="690" class="label blue">按需开放指定 Agent</text>
+    </g>
+    <g id="fde">
+      <rect x="64" y="717" width="452" height="189" rx="21" fill="#eaf2ff" stroke="#bbd3f8" stroke-width="2"/>
+      <g transform="translate(87 761)" aria-hidden="true">
+        <circle cx="50" cy="50" r="50" fill="#d4e6ff"/>
+        <g class="icon" stroke="#205ebc">
+          <path d="M24 40v-4a26 26 0 0 1 52 0v4"/>
+          <rect x="20" y="34" width="10" height="20" rx="5" fill="#f8fbff"/>
+          <rect x="70" y="34" width="10" height="20" rx="5" fill="#f8fbff"/>
+          <path d="M32 38V35a18 18 0 0 1 36 0v6a18 18 0 0 1-36 0Z" fill="#fff"/>
+          <path d="M33 35c11 0 18-5 22-12 2 6 7 9 13 10M76 54c0 8-7 9-15 9"/>
+          <path d="M15 80c1-10 8-17 18-19m52 19c-1-10-8-17-18-19"/>
+          <path d="M23 67h54l-4 20H27Z" fill="#f8fbff"/>
+          <path d="M20 88h60"/>
+        </g>
+        <circle cx="50" cy="77" r="2.7" fill="#205ebc"/>
+      </g>
+      <text x="205" y="766" class="name blue">前端 FDE 及其 Agent</text>
+      <text x="205" y="806" class="detail">就客户问题向团队 Agent 提问</text>
+      <text x="205" y="841" class="detail">获取排查方法、适用版本与出处</text>
+      <text x="205" y="877" class="note">不开放内部私信和个人会话</text>
+    </g>
+  </g>
+
+  <!-- 中间：协作接入与可选的模型代理是两个独立功能。 -->
+  <g id="collaboration-platform">
+    <g id="agent-group">
+      <rect x="658" y="178" width="604" height="192" rx="21" fill="#f2efff" stroke="#d2c6f7" stroke-width="2"/>
+      <g transform="translate(692 195)" class="icon mail" aria-hidden="true">
+        <rect x="0" y="0" width="47" height="35" rx="10"/>
+        <path d="M12 35v10l14-10" fill="#f2efff"/>
+        <circle cx="19" cy="13" r="5"/>
+        <path d="M9 27c1-9 19-9 20 0M30 9a5 5 0 0 1 0 9m3 3c4 0 6 3 6 6"/>
+      </g>
+      <text x="759" y="228" class="heading purple">Agent 协作通讯群</text>
+      <text x="1229" y="226" class="label purple" text-anchor="end">OpenAgents 工作台</text>
+      <text x="692" y="266" class="body">同组私信、群发、任务讨论，支持离线补收</text>
+      <text x="692" y="300" class="body">按 agent-ant 规则分工、共享获准的任务上下文</text>
+      <path d="M692 319H1228" stroke="#d6cdf3" stroke-width="1.7"/>
+      <g transform="translate(693 335)" class="icon mail" aria-hidden="true">
+        <rect x="0" y="0" width="26" height="18" rx="3"/>
+        <path d="m2 3 11 8L24 3"/>
+      </g>
+      <text x="735" y="352" class="label purple">PostgreSQL 邮箱：保存消息、任务与逐人回执</text>
+    </g>
+    <g id="group-relay">
+      <path d="M807 418V378" class="wire mail" marker-end="url(#arrow-purple)"/>
+      <text x="828" y="406" class="label purple">消息投递</text>
+      <path d="M1002 378V418" class="wire mail" marker-end="url(#arrow-purple)"/>
+      <text x="1023" y="406" class="label purple">回信与通知</text>
+    </g>
+    <g id="proxy">
+      <rect x="658" y="426" width="604" height="234" rx="21" fill="#142f51"/>
+      <g transform="translate(692 445)" class="icon" stroke="#a9d4ff" aria-hidden="true">
+        <path d="M23 0 44 8v13c0 13-9 21-21 26C11 42 2 34 2 21V8Z"/>
+        <path d="M13 17h20l-5-5M33 28H13l5 5"/>
+      </g>
+      <text x="759" y="480" class="heading white">Proxy · 统一代理</text>
+      <text x="1229" y="478" text-anchor="end" class="label muted">CLI / MCP / API</text>
+      <g id="collaboration-proxy">
+        <text x="692" y="528" class="label muted">协作接入</text>
+        <text x="819" y="528" class="detail white">校验身份与权限，中转消息和知识查询</text>
+      </g>
+      <path d="M692 551H1228" stroke="#446180" stroke-width="1.6"/>
+      <g id="optional-model-proxy">
+        <text x="692" y="590" class="label gold">模型代理</text>
+        <rect x="788" y="565" width="66" height="34" rx="9" fill="#ffcf83"/>
+        <text x="821" y="590" text-anchor="middle" class="label">可选</text>
+        <text x="875" y="590" class="detail white">将模型请求转发到指定后端</text>
+        <text x="692" y="631" class="body light">开启后可按 Agent 记录 Context 与调用 Trace</text>
+      </g>
+    </g>
+    <g id="memory-access">
+      <path d="M807 668V709" class="wire knowledge" marker-end="url(#arrow-green)"/>
+      <text x="828" y="697" class="label green">知识检索</text>
+      <path d="M1002 709V668" class="wire knowledge" marker-end="url(#arrow-green)"/>
+      <text x="1023" y="697" class="label green">片段与引用</text>
+    </g>
+    <g id="memdb">
+      <rect x="658" y="717" width="604" height="189" rx="21" fill="#e7f7f3" stroke="#abdfd3" stroke-width="2"/>
+      <g transform="translate(694 731)" class="icon knowledge" aria-hidden="true">
+        <ellipse cx="21" cy="8" rx="21" ry="8"/>
+        <path d="M0 8v29c0 11 42 11 42 0V8M0 22c0 11 42 11 42 0"/>
+      </g>
+      <text x="759" y="766" class="heading green">MEMDB · 团队知识与记忆库</text>
+      <text x="692" y="804" class="body">导入获准的知识、案例与 Skill，隔离个人记忆</text>
+      <text x="692" y="837" class="body">按问题检索相关内容，返回来源与适用版本</text>
+      <path d="M692 854H1228" stroke="#b4dfd6" stroke-width="1.7"/>
+      <text x="692" y="888" class="label green">优先验证：OpenViking</text>
+      <path d="M963 869V891" stroke="#90c6bd" stroke-width="1.8"/>
+      <text x="1000" y="888" class="label green">备选：TencentDB</text>
+    </g>
+  </g>
+
+  <!-- 右侧：只读连接器把获准的知识直接导入 MEMDB，不经过模型代理。 -->
+  <g id="knowledge-sources">
+    <rect x="1404" y="178" width="452" height="728" rx="21" class="panel"/>
+    <path d="M1434 320H1826M1434 462H1826M1434 604H1826" class="rule"/>
+    <g id="source-agent-ant">
+      <rect x="1432" y="218" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 228)" class="icon knowledge" aria-hidden="true">
+        <circle cx="10" cy="7" r="5"/>
+        <circle cx="10" cy="35" r="5"/>
+        <circle cx="33" cy="10" r="5"/>
+        <path d="M10 12v18m0 0c0-13 23-4 23-15"/>
+      </g>
+      <text x="1515" y="239" class="name">agent-ant（GitHub）</text>
+      <text x="1515" y="277" class="detail">协作规范、Skill 与兵器谱</text>
+    </g>
+    <g id="source-triage">
+      <rect x="1432" y="360" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 370)" class="icon knowledge" aria-hidden="true">
+        <rect x="5" y="6" width="32" height="33" rx="5"/>
+        <rect x="13" y="2" width="16" height="8" rx="3" fill="#e7f7f3"/>
+        <path d="M12 24h5l3-7 4 13 3-6h4"/>
+      </g>
+      <text x="1515" y="381" class="name">Triage 知识库</text>
+      <text x="1515" y="419" class="detail">故障现象、根因与修复案例</text>
+    </g>
+    <g id="source-projects">
+      <rect x="1432" y="502" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 512)" class="icon knowledge" aria-hidden="true">
+        <path d="M21 10C16 5 10 4 2 6v28c8-2 14-1 19 4 5-5 11-6 19-4V6c-8-2-14-1-19 4v28M8 15l7 2m-7 6 7 2m12-8 7-2m-7 10 7-2"/>
+      </g>
+      <text x="1515" y="523" class="name">项目文档与代码库</text>
+      <text x="1515" y="561" class="detail">架构设计、接口与部署手册</text>
+    </g>
+    <g id="source-local">
+      <rect x="1432" y="644" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 654)" class="icon knowledge" aria-hidden="true">
+        <rect x="2" y="4" width="38" height="14" rx="4"/>
+        <rect x="2" y="24" width="38" height="14" rx="4"/>
+        <path d="M10 11h2m6 0h2M10 31h2m6 0h2"/>
+      </g>
+      <text x="1515" y="665" class="name">本地记忆与实测报告</text>
+      <text x="1515" y="703" class="detail">服务端数据、交接卡与复盘</text>
+    </g>
+    <g id="source-policy">
+      <path d="M1405 746H1855V885Q1855 905 1835 905H1425Q1405 905 1405 885Z" fill="#eaf8f5"/>
+      <path d="M1405 746H1855" stroke="#c1e4dc" stroke-width="1.6"/>
+      <path d="M1436 777h27l-10 12v10l-7 4v-14Z" class="icon knowledge" aria-hidden="true"/>
+      <text x="1478" y="799" class="label green">知识连接器 · 只读接入</text>
+      <text x="1435" y="843" class="detail">核实来源权限，审核后导入 MEMDB</text>
+      <text x="1435" y="878" class="detail">按版本更新，撤权后停止检索</text>
+    </g>
+  </g>
+
+  <!-- 团队成员与 FDE 共用协作入口，各自权限独立。 -->
+  <g id="agent-traffic">
+    <path d="M516 343H529Q542 343 542 356V798Q542 811 529 811H516M516 465H542M516 587H542" class="wire query"/>
+    <g fill="#fff" stroke="#2a6bd3" stroke-width="3">
+      <circle cx="516" cy="343" r="5.5"/>
+      <circle cx="516" cy="465" r="5.5"/>
+      <circle cx="516" cy="587" r="5.5"/>
+      <circle cx="516" cy="811" r="5.5"/>
+    </g>
+    <path d="M542 483H650" class="wire query" marker-end="url(#arrow-blue)"/>
+    <text x="597" y="466" class="label blue" text-anchor="middle">请求</text>
+    <path d="M650 526H545" class="wire query" marker-end="url(#arrow-blue)"/>
+    <text x="597" y="560" class="label blue" text-anchor="middle">答复 / 引用</text>
+  </g>
+  <g id="knowledge-ingestion">
+    <path d="M1404 249H1391Q1378 249 1378 262V799Q1378 814 1363 814H1270M1378 391H1404M1378 533H1404M1378 675H1404"
+          class="wire knowledge"/>
+    <g fill="#fff" stroke="#0c907e" stroke-width="3">
+      <circle cx="1404" cy="249" r="5.5"/>
+      <circle cx="1404" cy="391" r="5.5"/>
+      <circle cx="1404" cy="533" r="5.5"/>
+      <circle cx="1404" cy="675" r="5.5"/>
+    </g>
+    <path d="M1363 814H1270" class="wire knowledge" marker-end="url(#arrow-green)"/>
+    <text x="1322" y="796" class="label green" text-anchor="middle">知识导入</text>
+    <text x="1322" y="849" class="label green" text-anchor="middle">增量同步</text>
+  </g>
+
+  <!-- 橙色虚线：可选的模型代理。模型转发与上下文记录分别授权。 -->
+  <g id="model-routing">
+    <path d="M658 605H618Q600 605 600 623V944" class="wire model" marker-end="url(#arrow-amber)"/>
+    <path d="M600 925H1403Q1419 925 1419 941V944" class="wire model" marker-end="url(#arrow-amber)"/>
+    <circle cx="658" cy="605" r="5.5" fill="#ffcf83" stroke="#bf761f" stroke-width="2.5"/>
+    <circle cx="600" cy="925" r="5" fill="#bf761f"/>
+  </g>
+  <g id="model-backends">
+    <rect x="64" y="950" width="894" height="106" rx="19" fill="#fff6e8" stroke="#efd1a4" stroke-width="2"/>
+    <g transform="translate(95 980)" class="icon" stroke="#ae6110" aria-hidden="true">
+      <rect x="5" y="5" width="36" height="36" rx="6"/>
+      <rect x="15" y="15" width="16" height="16" rx="3"/>
+      <path d="M15 0v5m8-5v5m8-5v5M15 41v5m8-5v5m8-5v5M0 15h5m-5 8h5m-5 8h5M41 15h5m-5 8h5m-5 8h5"/>
+    </g>
+    <text x="164" y="994" class="backend amber">首批模型后端</text>
+    <text x="353" y="994" class="backend">OpenAI</text>
+    <path d="M490 973V997M657 973V997" stroke="#dcb681" stroke-width="2"/>
+    <text x="534" y="994" class="backend">A 模型</text>
+    <text x="701" y="994" class="backend">Token Factory</text>
+    <text x="164" y="1033" class="detail">关闭模型代理时，Agent 沿用原有模型连接，协作和检索不受影响。</text>
+  </g>
+  <g id="private-model-records">
+    <rect x="982" y="950" width="874" height="106" rx="19" fill="#fff6e8" stroke="#efd1a4" stroke-width="2"/>
+    <g transform="translate(1013 980)" class="icon" stroke="#ae6110" aria-hidden="true">
+      <rect x="2" y="2" width="31" height="41" rx="5"/>
+      <path d="M10 13h15M10 21h10M10 29h6"/>
+      <path d="M28 31v-5a6 6 0 0 1 12 0v5"/>
+      <rect x="23" y="30" width="22" height="16" rx="4" fill="#fff6e8"/>
+      <path d="M34 36v4"/>
+    </g>
+    <text x="1080" y="994" class="backend amber">授权后记录 · 按 Agent 与会话隔离</text>
+    <text x="1080" y="1033" class="detail">保存脱敏的请求上下文和模型调用轨迹，默认不共享到团队知识库。</text>
+  </g>
+</svg>

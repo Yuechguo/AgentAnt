@@ -1,0 +1,12 @@
+# Local configuration and pilot evidence
+.env
+.env.*
+!.env.example
+/local/
+/artifacts/
+*.log
+
+# Build products (keep Cargo.lock and pnpm-lock.yaml in Git)
+/target/
+node_modules/
+/apps/console/dist/
