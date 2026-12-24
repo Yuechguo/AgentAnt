@@ -7,10 +7,11 @@
 ## 从这里开始
 
 - 想了解系统如何工作：看[架构设计](docs/agent-ant-memory-design.md)和[架构图原件](docs/agent-ant-architecture.svg)。
+- 准备立项或做技术选型：看[业界调研报告](docs/industry-research.md)，重点是[整套替代路线](docs/industry-research.md#routes)、[OpenViking 与 TencentDB](docs/industry-research.md#memory)、[执行风险](docs/industry-research.md#delivery)和[阶段 0 验证单](docs/industry-research.md#g0)。
 - 准备开发：从[第一天的准备清单](docs/agent-ant-memory-execution.md#start)和[阶段 0](docs/agent-ant-memory-execution.md#phase-0)开始，再按[分阶段工单](docs/agent-ant-memory-execution.md#mvp)推进。
 - 负责测试或试点：对照[验收定义](docs/agent-ant-memory-design.md#checks)、[复验方法](docs/agent-ant-memory-execution.md#acceptance)与[上线回退清单](docs/agent-ant-memory-execution.md#release)。
 
-第一次评审可直接用[合成案例](docs/agent-ant-memory-execution.md#ready)走一遍甲、乙、丙的权限。先确定试点组、两种可调用 CLI 的 Agent 运行时、来源审批人和恢复负责人，再申请真实数据与环境。
+第一次评审可直接用[合成案例](docs/agent-ant-memory-execution.md#ready)走一遍甲、乙、丙的权限。先确定试点组、两种可调用 CLI 的 Agent 运行时、来源审批人和恢复负责人，再申请真实数据与环境。调研建议先批准三周验证，重点确认授权、数据库故障后能否安全恢复写入，以及关掉工作台或索引后能否完成交接。
 
 ## 首版要解决的问题
 
@@ -38,6 +39,6 @@ FDE、个人记忆同步、Skill 安装、自动回答、模型代理和旧邮�
 
 ## 维护约定
 
-服务行为、接口和 `Txx` 验收条件以设计稿为准；负责人、`Dxx` 工单依赖和放行顺序以执行计划为准。改变行为时同步更新两处并保留编号。引用上游能力时记录版本、来源和验证状态。
+服务行为、接口和 `Txx` 验收条件以设计稿为准；负责人、`Dxx` 工单依赖和放行顺序以执行计划为准。调研报告记录外部证据和建议，不自动改变基线。批准变更后同步更新两处并保留编号。引用上游能力时记录版本、来源和验证状态。
 
 仓库含内部设计及受限参考链接。示例使用合成数据；不要提交凭据、真实对话、客户日志、个人记忆或原始模型请求。对外分享前单独检查资料授权和第三方许可。
