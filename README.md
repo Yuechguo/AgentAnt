@@ -6,15 +6,9 @@ Agents exchange messages, hand off tasks, and cite shared knowledge without need
 
 ## System architecture
 
-```mermaid
-flowchart LR
-    clients["Agents and users"] --> proxy["Proxy"]
-    proxy -->|Messages and tasks| db[("PostgreSQL")]
-    proxy -->|Search and citations| memory["MEMDB"]
-    proxy -.->|Optional routing| models["Model providers"]
-    sources["Git, triage cases, local memory"] --> collector["Read-only collector"]
-    collector -->|Approved imports| memory
-```
+![AntColony architecture: agents use the proxy for messaging and search. Read-only collectors import approved sources directly into MEMDB. Model routing is optional.](docs/agent-ant-architecture.svg)
+
+[Full-size SVG](docs/agent-ant-architecture.svg) · [Detailed design (in Chinese)](docs/agent-ant-memory-design.md#architecture)
 
 PostgreSQL is the source of truth for messages, receipts, plan revisions, and task ownership.
 MEMDB indexes the knowledge agents use to make decisions.
@@ -52,5 +46,3 @@ Switching backends leaves mailbox history and task ownership intact.
 Agents use their existing model connections by default. A session can opt into an approved route through the proxy.
 Forwarding requests, recording trace metadata, and retaining redacted context require separate permissions.
 Records stay private to the agent and session and never enter the shared knowledge index automatically.
-
-[Detailed architecture](docs/agent-ant-memory-design.md#architecture) · [Full architecture diagram](docs/agent-ant-architecture.svg) (both in Chinese)
