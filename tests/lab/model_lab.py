@@ -81,7 +81,7 @@ class Mock(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.demo = demo
         self.origin = f"http://127.0.0.1:{self.server_port}"
-        self.env = {"ANTCOLONY_MODEL_MOCK": "1", "ANTCOLONY_MODEL_MOCK_ORIGIN": self.origin}
+        self.env = {"AGENTANT_MODEL_MOCK": "1", "AGENTANT_MODEL_MOCK_ORIGIN": self.origin}
         self.marker = secrets.token_hex(16)
         self.bad_wire = threading.Event()
         self.stopping = threading.Event()

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"
      role="img" aria-labelledby="title" aria-describedby="description" xml:lang="en">
-  <title id="title">AntColony: Multi-agent collaboration and shared knowledge</title>
+  <title id="title">AgentAnt: Multi-agent collaboration and shared knowledge</title>
   <desc id="description">
     Team members choose which of their agents join each group. FDEs and their agents
     can consult approved experts in a separate support group for version-specific advice with citations.
@@ -70,7 +70,7 @@
       <circle cx="10" cy="44" r="10" fill="#2a6bd3"/>
       <circle cx="48" cy="44" r="10" fill="#0c907e"/>
     </g>
-    <text x="146" y="56" class="title">AntColony</text>
+    <text x="146" y="56" class="title">AgentAnt</text>
     <text x="147" y="88" class="detail">Multi-agent collaboration and shared knowledge</text>
     <g id="legend">
       <path d="M776 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon query"/>

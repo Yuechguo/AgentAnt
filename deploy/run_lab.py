@@ -42,12 +42,12 @@ def main():
     except (KeyError, ValueError, OSError, TypeError):
         raise SystemExit("Invalid lab bundle. Verify its archive hash and unpack in a fresh directory.") from None
     if sys.argv[1:] == ["--verify-only"]:
-        print(f"AntColony {version}: lab bundle verified (synthetic only)")
+        print(f"AgentAnt {version}: lab bundle verified (synthetic only)")
         return
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(root))
     os.environ.pop("CARGO_TARGET_DIR", None)
-    os.environ.pop("ANTCOLONY_LAB_INGEST", None)
+    os.environ.pop("AGENTANT_LAB_INGEST", None)
     from tests.lab import sandbox
 
     sandbox.BIN = root / "bin"

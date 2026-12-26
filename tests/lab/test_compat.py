@@ -144,15 +144,15 @@ class ClientCompatibility(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(self.server.shutdown)
         home = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="ant-d34-")))
-        self.env = {**clean_env(home), "ANTCOLONY_URL": f"http://127.0.0.1:{self.server.server_port}",
-                    "ANTCOLONY_TOKEN": "d34-fixture-only"}
+        self.env = {**clean_env(home), "AGENTANT_URL": f"http://127.0.0.1:{self.server.server_port}",
+                    "AGENTANT_TOKEN": "d34-fixture-only"}
 
     def cli(self, *args, status=0, text=""):
         result = subprocess.run(
-            [BIN / "antcolony", "--json", "--non-interactive", *args], cwd=ROOT, env=self.env,
+            [BIN / "agentant", "--json", "--non-interactive", *args], cwd=ROOT, env=self.env,
             input=text, capture_output=True, text=True, timeout=10,
         )
-        self.assertFalse(self.env["ANTCOLONY_TOKEN"] in result.stdout + result.stderr)
+        self.assertFalse(self.env["AGENTANT_TOKEN"] in result.stdout + result.stderr)
         self.assertEqual(result.returncode, status, args[0])
         self.assertFalse(result.stdout and result.stderr)
         return json.loads(result.stdout or result.stderr)
@@ -264,7 +264,7 @@ class CollectorCompatibility(unittest.TestCase):
         home = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="ant-d34-site-")))
         token = "d34-site-fixture-only-not-a-real-credential"
         site = Receiver(self, token)
-        env = {**clean_env(home), "ANTCOLONY_SITE_TOKEN": token, "ANTCOLONY_INGEST_URL": site.url}
+        env = {**clean_env(home), "AGENTANT_SITE_TOKEN": token, "AGENTANT_INGEST_URL": site.url}
         minimum = {"api_version": "1", "max_batch_bytes": 262144, "max_items": 128}
         for change in ({"api_version": "2"}, {"max_batch_bytes": 0}, {"max_items": 0}):
             site.expect("GET", "capabilities", 200, {**minimum, **change})

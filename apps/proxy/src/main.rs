@@ -28,12 +28,12 @@ async fn publish(db: Database, mut drain: watch::Receiver<bool>) {
 
 #[tokio::main(worker_threads = 4)]
 async fn main() -> Result<(), &'static str> {
-    let url = env::var("ANTCOLONY_DATABASE_URL")
-        .map_err(|_| "Missing ANTCOLONY_DATABASE_URL; see make sandbox")?;
-    let address: SocketAddr = env::var("ANTCOLONY_BIND")
+    let url = env::var("AGENTANT_DATABASE_URL")
+        .map_err(|_| "Missing AGENTANT_DATABASE_URL; see make sandbox")?;
+    let address: SocketAddr = env::var("AGENTANT_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()
-        .map_err(|_| "Invalid ANTCOLONY_BIND")?;
+        .map_err(|_| "Invalid AGENTANT_BIND")?;
     if !address.ip().is_loopback() {
         return Err("This development proxy only accepts a loopback address");
     }
@@ -43,13 +43,13 @@ async fn main() -> Result<(), &'static str> {
     let mut terminate =
         signal(SignalKind::terminate()).map_err(|_| "Signal handler unavailable")?;
     let (drain, mut draining) = watch::channel(false);
-    let router = match env::var("ANTCOLONY_INGEST_ONLY").as_deref() {
+    let router = match env::var("AGENTANT_INGEST_ONLY").as_deref() {
         Ok("1") => {
             database
                 .ingest_ready()
                 .await
                 .map_err(|_| "Import schema or role not ready")?;
-            if env::var("ANTCOLONY_INDEX_OFF").as_deref() != Ok("1") {
+            if env::var("AGENTANT_INDEX_OFF").as_deref() != Ok("1") {
                 tokio::spawn(publish(database.clone(), draining.clone()));
             }
             http::ingest_router(database)

@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug"
-DB = "antcolony_lab"
+DB = "agentant_lab"
 
 
 @cache
@@ -68,6 +68,12 @@ def stop_process(proc):
 
 
 class Lab:
+    # The D03 compatibility test runs each build with its own CLI and settings.
+    cli_name = "agentant"
+
+    def settings(self, **values):
+        return {f"{self.cli_name.upper()}_{key}": value for key, value in values.items()}
+
     def __init__(self, root, stack):
         self.root = root
         self.stack = stack
@@ -86,7 +92,7 @@ class Lab:
     def provision(self, *, empty_group=False):
         data = self.root / "data"
         snapshot = None
-        if os.environ.get("ANTCOLONY_TEST_TEMPLATE") == "1":
+        if os.environ.get("AGENTANT_TEST_TEMPLATE") == "1":
             directory = Path(template().name)
             snapshot = directory / "baseline"
             data = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir=directory))) / "data"
@@ -120,7 +126,7 @@ class Lab:
             self.sql(f"CREATE DATABASE {DB};", database="postgres")
             subprocess.run(
                 [BIN / "examples/lab_migrate"],
-                env={**self.env, "ANTCOLONY_LAB_SOCKET": str(self.root)}, check=True, timeout=90,
+                env={**self.env, "AGENTANT_LAB_SOCKET": str(self.root)}, check=True, timeout=90,
             )
             if snapshot is not None:
                 shutdown()
@@ -194,7 +200,7 @@ class Lab:
         url = f"postgresql://{role}@localhost:5432/{DB}?host={quote(str(self.root), safe='')}&sslmode=disable"
         proc = subprocess.Popen(
             [BIN / binary], cwd=ROOT, stdout=subprocess.PIPE, stderr=self.log, text=True,
-            env={**self.env, "ANTCOLONY_DATABASE_URL": url, **extra},
+            env={**self.env, **self.settings(DATABASE_URL=url), **extra},
         )
         self.stack.callback(stop_process, proc)
         return proc
@@ -203,10 +209,10 @@ class Lab:
         return self.listener("ant_proxy", port, **extra)
 
     def ingest(self, port=0, **extra):
-        return self.listener("ant_ingest", port, ANTCOLONY_INGEST_ONLY="1", **extra)
+        return self.listener("ant_ingest", port, **self.settings(INGEST_ONLY="1"), **extra)
 
     def listener(self, role, port, **extra):
-        proc = self.process("ant-proxy", role, ANTCOLONY_BIND=f"127.0.0.1:{port}", **extra)
+        proc = self.process("ant-proxy", role, **self.settings(BIND=f"127.0.0.1:{port}"), **extra)
         with selectors.DefaultSelector() as ready:
             ready.register(proc.stdout, selectors.EVENT_READ)
             if not ready.select(15):
@@ -229,7 +235,7 @@ class Lab:
     def knowledge_demo(self):
         from tests.isolation.git_methods import git_methods
 
-        service, port = self.ingest(int(os.environ.get("ANTCOLONY_LAB_INGEST_PORT", "8788")))
+        service, port = self.ingest(int(os.environ.get("AGENTANT_LAB_INGEST_PORT", "8788")))
         git, history = self.stack.enter_context(git_methods())
         # The generated repository ends with a deletion. Point its branch at
         # the revised fixture so both a positive and negative result are visible.
@@ -275,10 +281,10 @@ def main():
     mode.add_argument("--support", action="store_true", help="Synthetic FDE desk, no model")
     mode.add_argument("--mock-model", action="store_true", help="Fixed local mock, no support desk")
     args = parser.parse_args()
-    knowledge = args.knowledge or os.environ.get("ANTCOLONY_LAB_INGEST") == "1"
+    knowledge = args.knowledge or os.environ.get("AGENTANT_LAB_INGEST") == "1"
     if knowledge and (args.support or args.mock_model):
         parser.error("Choose one isolated demo at a time")
-    os.environ.pop("ANTCOLONY_TEST_TEMPLATE", None)
+    os.environ.pop("AGENTANT_TEST_TEMPLATE", None)
 
     def shutdown(*_):
         raise KeyboardInterrupt
@@ -295,8 +301,8 @@ def main():
                 options.update(mock.env)
                 print("Local openai-mock only. Forwarding and capture require explicit Owner grants.")
             elif args.support:
-                options["ANTCOLONY_FDE_LAB"] = "1"
-            proxy, port = lab.proxy(int(os.environ.get("ANTCOLONY_LAB_PORT", "8787")), **options)
+                options["AGENTANT_FDE_LAB"] = "1"
+            proxy, port = lab.proxy(int(os.environ.get("AGENTANT_LAB_PORT", "8787")), **options)
             worker = lab.worker()
             for name in ("route-a", "cache-b", "review-c", "isolated", "user-a", "user-b", "user-c"):
                 lab.export_fixture(name)

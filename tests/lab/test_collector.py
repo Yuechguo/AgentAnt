@@ -120,8 +120,8 @@ class Collector(unittest.TestCase):
         self.token = secrets.token_urlsafe(32)
         self.wire = Receiver(self, self.token)
         self.env = {
-            **clean_env(self.work), "ANTCOLONY_INGEST_URL": self.wire.url,
-            "ANTCOLONY_SITE_TOKEN": self.token, "ANTCOLONY_TOKEN": secrets.token_urlsafe(32),
+            **clean_env(self.work), "AGENTANT_INGEST_URL": self.wire.url,
+            "AGENTANT_SITE_TOKEN": self.token, "AGENTANT_TOKEN": secrets.token_urlsafe(32),
             "GIT_DIR": str(self.work / "unrelated"), "GIT_WORK_TREE": str(self.work),
         }
         self.run_markers = Run()
@@ -130,7 +130,7 @@ class Collector(unittest.TestCase):
         out = invoke(command, source, root, *args, env=self.env)
         self.assertTrue(self.wire.valid and not self.wire.expected, "Unexpected HTTP exchange")
         self.assertFalse(any(text in out.stdout + out.stderr for text in
-                             (str(root), self.token, self.env["ANTCOLONY_TOKEN"])))
+                             (str(root), self.token, self.env["AGENTANT_TOKEN"])))
         self.run_markers.check("cache-b", "log", [out.stdout, out.stderr, self.wire.calls])
         self.assertEqual(out.returncode, int(error is not None), command)
         self.assertFalse(out.stdout and out.stderr)
@@ -323,7 +323,7 @@ class Collector(unittest.TestCase):
         self.cli("preview", "svc-results", root, error="ingest_rejected")
         self.wire.claim("svc-results", "previews", preview_id="p", group_id="isolated-lab")
         self.cli("preview", "svc-results", root, error="site_scope_mismatch")
-        del self.env["ANTCOLONY_SITE_TOKEN"]
+        del self.env["AGENTANT_SITE_TOKEN"]
         self.cli("upload", "svc-results", root, error="invalid_site_configuration")
         self.assertFalse(trap.calls)
 
@@ -331,13 +331,13 @@ class Collector(unittest.TestCase):
 class SiteListener(LabCase):
     def test_idle_real_site_and_rejection_of_collaboration_bearer(self):
         _, port = self.lab.ingest()
-        env = {**self.lab.env, "ANTCOLONY_INGEST_URL": f"http://127.0.0.1:{port}",
-               "ANTCOLONY_SITE_TOKEN": self.lab.site("git-methods")}
+        env = {**self.lab.env, "AGENTANT_INGEST_URL": f"http://127.0.0.1:{port}",
+               "AGENTANT_SITE_TOKEN": self.lab.site("git-methods")}
         for command in ("preview", "upload"):
             result = invoke(command, "git-methods", self.lab.root / "never-opened", env=env)
             self.assertEqual(result.returncode, 0)
             self.assertEqual(json.loads(result.stdout), {"state": "idle"})
-        env["ANTCOLONY_SITE_TOKEN"] = self.lab.tokens["route-a"]
+        env["AGENTANT_SITE_TOKEN"] = self.lab.tokens["route-a"]
         result = invoke("preview", "git-methods", self.lab.root / "never-opened", env=env)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stderr), {"error": "ingest_rejected"})

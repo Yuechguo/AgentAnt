@@ -33,7 +33,9 @@ python3 -B -m unittest discover -s tests/lab -p test_compat.py -k ProxyCompatibi
 
 ## 两代程序的交叉测试与边界
 
-`make test-compat-binaries` 用本机留存的 D03 release 和当前 debug [交叉收发](../../tests/lab/mixed_versions.py)。测试需要真实、不同的 `local/d03/{antcolony,ant-proxy,ant-worker}`；这些文件不随 Git 分发，缺失或与当前构建相同均报错。不能用新构建冒充旧版。两代 CLI、Proxy、Worker 已在同一扩展后数据库内对普通信完成 4 次写入、4 次跨版本同键重放，收件与持久事件位置均为 4。比对两端程序摘要，并要求新客户端在旧端能力不足时拒绝扩展操作。
+`make test-compat-binaries` 用本机留存的 D03 release 和当前 debug [交叉收发](../../tests/lab/mixed_versions.py)。`local/d03/` 只放三个可信的旧版可执行文件：原名 CLI、`ant-proxy` 和 `ant-worker`。不要把旧 CLI 重命名为 `agentant`，测试按各代 CLI 的原名设置对应的环境变量前缀。文件不随 Git 分发，缺失、名称不明确或与当前构建相同均报错。
+
+两代 CLI、Proxy、Worker 在同一扩展后数据库内对普通信完成 4 次写入、4 次跨版本同键重放，收件与持久事件位置均为 4。比对两端程序摘要，并要求新客户端在旧端能力不足时拒绝扩展操作。
 
 静态 DDL 配对不能证明数据保留。带数据升级、回填、回退和再升级由 [SQLx 实验入口](../../adapters/postgres/examples/lab_migrate.rs)另验。旧导入草案从未启用；站点协商测试不是旧 Collector 对新版服务的互通证明。
 

@@ -184,7 +184,7 @@ def read_only(lab):
 def degraded(lab, client):
     # Disable the real local publisher, not the mail worker. A 202 is not a
     # publication. Assignment and ordinary mail must still work.
-    publisher, port = lab.ingest(ANTCOLONY_INDEX_OFF="1")
+    publisher, port = lab.ingest(AGENTANT_INDEX_OFF="1")
     client.stage(lab, port)
     client.check_reference(visible=False)
     client.advance()

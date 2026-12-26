@@ -3,8 +3,8 @@ import { connect } from '../src/api'
 import question from '../../../contracts/examples/send.json'
 
 it('loads a CLI question, consumes the event backlog and replies through a second proxy', async () => {
-  const origin = process.env.ANTCOLONY_LAB_ORIGIN
-  const token = process.env.ANTCOLONY_LAB_TOKEN
+  const origin = process.env.AGENTANT_LAB_ORIGIN
+  const token = process.env.AGENTANT_LAB_TOKEN
   if (!origin || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !token) {
     throw new Error('Run via make test-integration with disposable test identities.')
   }

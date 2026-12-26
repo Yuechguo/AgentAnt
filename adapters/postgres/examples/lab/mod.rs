@@ -3,7 +3,7 @@ use sqlx::postgres::PgConnectOptions;
 use std::path::{Path, PathBuf};
 
 pub fn options(role: &str) -> Result<PgConnectOptions, &'static str> {
-    let socket = std::env::var_os("ANTCOLONY_LAB_SOCKET")
+    let socket = std::env::var_os("AGENTANT_LAB_SOCKET")
         .and_then(|path| PathBuf::from(path).canonicalize().ok())
         .filter(|path| {
             path.parent() == Some(Path::new("/tmp"))
@@ -16,5 +16,5 @@ pub fn options(role: &str) -> Result<PgConnectOptions, &'static str> {
         .socket(&socket)
         .port(5432)
         .username(role)
-        .database("antcolony_lab"))
+        .database("agentant_lab"))
 }

@@ -4,11 +4,11 @@
 
 ## 1. 启动并分清身份
 
-在仓库根目录运行 `make sandbox-knowledge`，保留这个终端。浏览器打开 `http://127.0.0.1:8787/console/`。若端口已占用，分别用 `ANTCOLONY_LAB_PORT`、`ANTCOLONY_LAB_INGEST_PORT` 指定两个不同的可用端口，并同步修改下面的地址。仅转发给自己的受信终端；导入端只需要供同机站点使用。
+在仓库根目录运行 `make sandbox-knowledge`，保留这个终端。浏览器打开 `http://127.0.0.1:8787/console/`。若端口已占用，分别用 `AGENTANT_LAB_PORT`、`AGENTANT_LAB_INGEST_PORT` 指定两个不同的可用端口，并同步修改下面的地址。仅转发给自己的受信终端；导入端只需要供同机站点使用。
 
 - 甲在一个标签页输入本轮 `route-a` 的文件内容，进入 `pd-routing`，点 **Owner proof**，附上 `owner-a`。乙在另一个标签页用 `cache-b` 和 `owner-b` 操作自己的站点。丙只使用 `review-c`。不要混用登录证明 `user-a`、本人确认 `owner-a` 与 Agent 会话。
 - 站点只持有 `sites/git-methods` 或 `sites/svc-results`。不能用站点令牌收信，也不能以个人会话上传。页面无需知道站点路径或站点凭证。目录权限为 `0700`，凭证文件为 `0600`；本地演示的同一系统账号不是生产隔离边界。
-- 在第二个 Bash 终端进入仓库根目录，照启动输出填写以下变量。禁用命令跟踪，不打印令牌。`REPO` 必须是启动器生成的临时 Git 根，不能是 AntColony 本身或个人仓库。
+- 在第二个 Bash 终端进入仓库根目录，照启动输出填写以下变量。禁用命令跟踪，不打印令牌。`REPO` 必须是启动器生成的临时 Git 根，不能是 AgentAnt 本身或个人仓库。
 
 ```bash
 LAB=/tmp/ant-lab-替换成本轮目录
@@ -18,7 +18,7 @@ collector="${CARGO_TARGET_DIR:-target}/debug/ant-collector"
 site() {
   local alias="$1" root="$2" action="$3"
   shift 3
-  ANTCOLONY_SITE_TOKEN="$(<"$LAB/sites/$alias")" ANTCOLONY_INGEST_URL="$INGEST" \
+  AGENTANT_SITE_TOKEN="$(<"$LAB/sites/$alias")" AGENTANT_INGEST_URL="$INGEST" \
     "$collector" "$action" --source "$alias" --root "$root" "$@"
 }
 "$collector" scan --source git-methods --root "$REPO"
@@ -59,5 +59,5 @@ site svc-results tests/fixtures/svc-results upload
 
 - `idle`：没有可领任务。核对端口、绑定、来源、审批、是否已被别的进程领取和当前租期。`202` 后不可按“没查到”直接上传第二份。按原 `run_id` 重开详情，核查 `received / missing / last_failure`。中断后等租约过期再运行同一 `upload`，服务只认可当前代次，批号与摘要不符即拒绝。
 - 修改内容或受众、预览超过一小时、策略过期时，不得沿用旧审批。**Request sync** 结束未完成的旧任务并生成新预览；未发布前保留仍获授权的旧版。`Cancel import` 取消未发布批次；`Withdraw source` 让整个绑定失效。自动跟随须明确选择，删除和审批规则见[变更流程](./collector.md)。
-- [登记和查询](../../adapters/postgres/src/knowledge.rs)走协作进程，[站点收单](../../adapters/postgres/src/ingest.rs)走 `ANTCOLONY_INGEST_ONLY=1` 的独立进程。原文副本在 `source_objects`，`job_batches` 记批次，`published_versions` 固定版本与运行的对应，`source_bindings.published` 指向当前整批。[发布循环](../../adapters/postgres/src/ingest/index.rs)先验内容和摘要，再锁来源、重验读者、租约及代次，在同一事务切换；后台清理旧副本，不删除源文件。
+- [登记和查询](../../adapters/postgres/src/knowledge.rs)走协作进程，[站点收单](../../adapters/postgres/src/ingest.rs)走 `AGENTANT_INGEST_ONLY=1` 的独立进程。原文副本在 `source_objects`，`job_batches` 记批次，`published_versions` 固定版本与运行的对应，`source_bindings.published` 指向当前整批。[发布循环](../../adapters/postgres/src/ingest/index.rs)先验内容和摘要，再锁来源、重验读者、租约及代次，在同一事务切换；后台清理旧副本，不删除源文件。
 - 本地按已授权原文字面查找，查询返回前再次核对精确摘要、任务和绑定。继承上游权限的 Git 离线时拒读，`degraded` 不是“无知识”。上游明确收回某位读者的权限会永久阻止其重读这一批；重新授予不会复活旧绑定的该读者。独立批准的摘要按自身期限和撤回处理。没有企业权限同步、外部对象库或语义排序的验收结论。

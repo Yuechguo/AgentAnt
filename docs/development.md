@@ -1,10 +1,12 @@
-# AntColony 本地开发与复测
+# AgentAnt 本地开发与复测
 
 这是一套**只用于合成数据**的本机实现。它提供 Rust Proxy、通知 Worker、只读 Collector、CLI、React 工作台和一次性 PostgreSQL。可从新组开始，确认计划、认领、离线补收、按版本查证并在空白配置恢复。没有企业登录、外部服务凭据或生产路由。详见[交付记录与待验收项](./ready/implementation.md)。
 
 ## 1. 启动
 
-**已有体验包**：先从独立渠道核对归档 SHA-256，解压到新的空目录，进入 `antcolony-lab/`。运行 `python3 -I -B run_lab.py --verify-only`，再运行 `python3 -I -B run_lab.py --knowledge`。其他场景省略参数，或改用 `--support`、`--mock-model`。只需同架构 Linux 运行库、Python 3.11+、PostgreSQL 16 工具与 Git，不需编译器和前端工具链。包内的 CLI 路径为 `bin/antcolony`，站点为 `bin/ant-collector`。详见[包内说明](../deploy/lab.md)。
+**从旧版升级**：把 CLI 和 MCP 启动命令改为 `agentant` 和 `agentant mcp`，环境变量前缀改为 `AGENTANT_`。客户端用 `AGENTANT_URL` 指定 Proxy；`AGENTANT_DATABASE_URL` 仅供服务进程使用。新版 CLI 将配置保存在 `~/.agentant/`，不会迁移旧目录或复用旧凭据。请按[登录步骤](./decisions/cli.md)重新登录，再用 `agentant init` 选择已有身份。`/ant/v1` 协议路径不变。
+
+**已有体验包**：先从独立渠道核对归档 SHA-256，解压到新的空目录，进入 `agentant-lab/`。运行 `python3 -I -B run_lab.py --verify-only`，再运行 `python3 -I -B run_lab.py --knowledge`。其他场景省略参数，或改用 `--support`、`--mock-model`。只需同架构 Linux 运行库、Python 3.11+、PostgreSQL 16 工具与 Git，不需编译器和前端工具链。包内的 CLI 路径为 `bin/agentant`，站点为 `bin/ant-collector`。详见[包内说明](../deploy/lab.md)。
 
 **从源码启动**：按下方环境要求准备依赖，在仓库根目录以 Linux 普通用户运行：
 
@@ -12,7 +14,7 @@
 make sandbox-knowledge
 ```
 
-看到 `Open http://127.0.0.1:8787/console/` 后，在同一台机器打开该地址。`8788` 是站点专用端口，普通网页不使用。端口冲突可改为 `ANTCOLONY_LAB_PORT=8887 ANTCOLONY_LAB_INGEST_PORT=8888 make sandbox-knowledge`。只试协作可跑 `make sandbox`，不会启动导入端和站点身份。远程开发时只将协作回环端口转发到自己的可信终端，不将服务发布到局域网。无需自建数据库或配置连接串。
+看到 `Open http://127.0.0.1:8787/console/` 后，在同一台机器打开该地址。`8788` 是站点专用端口，普通网页不使用。端口冲突可改为 `AGENTANT_LAB_PORT=8887 AGENTANT_LAB_INGEST_PORT=8888 make sandbox-knowledge`。只试协作可跑 `make sandbox`，不会启动导入端和站点身份。远程开发时只将协作回环端口转发到自己的可信终端，不将服务发布到局域网。无需自建数据库或配置连接串。
 
 另外两个独立演示使用同一工作台地址。先按 `Ctrl+C` 结束上一轮，再任选一条命令；每轮新建库和身份。
 
@@ -37,7 +39,7 @@ make sandbox-knowledge
 
 **从零建组**：按[双人 CLI 示例](./decisions/cli-identity.md)在本次沙箱创建 `cli-team`。甲注册 `notes-a`、邀请乙，双方各自绑定一个 Agent、签发会话、收发并核对同一个 `message_id`，最后撤销。建组和成为组员都不自动授权其他 Agent。只想体验预置组，可跳到下方交叉收发示例。
 
-CLI 用 `--owner`、`--device`、`--agent` 和 `--session` 选择身份。多候选时返回 `selection_required`，不猜上次使用的对象。示例用临时 `HOME="$LAB"`，这样 `$HOME/.antcolony` 内的测试凭据随沙箱销毁；用真实 HOME 时本地文件不会由沙箱清理。不要在同一命令中混用身份选择器和旧的 `ANTCOLONY_TOKEN`。
+CLI 用 `--owner`、`--device`、`--agent` 和 `--session` 选择身份。多候选时返回 `selection_required`，不猜上次使用的对象。示例用临时 `HOME="$LAB"`，这样 `$HOME/.agentant` 内的测试凭据随沙箱销毁；用真实 HOME 时本地文件不会由沙箱清理。不要在同一命令中混用身份选择器和旧的 `AGENTANT_TOKEN`。
 
 ### 用预置会话和网页交叉收发
 
@@ -45,12 +47,12 @@ CLI 用 `--owner`、`--device`、`--agent` 和 `--session` 选择身份。多候
 
 ```bash
 LAB=/tmp/ant-lab-替换成本轮目录
-export ANTCOLONY_URL=http://127.0.0.1:8787
-cli="${CARGO_TARGET_DIR:-target}/debug/antcolony"
+export AGENTANT_URL=http://127.0.0.1:8787
+cli="${CARGO_TARGET_DIR:-target}/debug/agentant"
 as_agent() {
   local identity="$1"
   shift
-  ANTCOLONY_TOKEN="$(<"$LAB/$identity")" "$cli" --json --non-interactive "$@"
+  AGENTANT_TOKEN="$(<"$LAB/$identity")" "$cli" --json --non-interactive "$@"
 }
 
 "$cli" capabilities
@@ -105,7 +107,7 @@ as_agent review-c inbox pd-routing
 - Python ≥ 3.11，检查契约另需 PyYAML 与 jsonschema（须支持 Draft 2020-12）。Ubuntu 24.04 使用 `python3-yaml`、`python3-jsonschema`；有多个解释器时用 `make PYTHON=/usr/bin/python3 check`。
 - PostgreSQL 16 的 `initdb`、`pg_ctl`、`psql`；演练还需 `postgres` 和 `pg_basebackup`。非标准安装请将其 `bin` 放到 `PATH`。保留可写、有空间的 `/tmp`。不需要正在运行的系统数据库、Docker、GPU 或模型账号。
 
-**构建体验包**：`make package-lab` 会把本次 release 程序、静态工作台、启动器和选定夹具打入 `artifacts/antcolony-lab-<版本>-linux-<架构>-<摘要前缀>.tar.gz`，打印完整 SHA-256。`make test-package-lab` 还会在本机另解一份，实际启动四种模式、核对 CLI 和工作台、检查被修改的拷贝会拒绝启动。生成物不入 Git，未做生产签名或镜像发布。
+**构建体验包**：`make package-lab` 会把本次 release 程序、静态工作台、启动器和选定夹具打入 `artifacts/agentant-lab-<版本>-linux-<架构>-<摘要前缀>.tar.gz`，打印完整 SHA-256。`make test-package-lab` 还会在本机另解一份，实际启动四种模式、核对 CLI 和工作台、检查被修改的拷贝会拒绝启动。生成物不入 Git，未做生产签名或镜像发布。
 
 ## 4. 复测
 

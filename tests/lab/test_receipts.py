@@ -75,25 +75,25 @@ class Receipts(LabCase):
         # Use the actual CLI and console transport/decoder, on different
         # devices and proxies. Neither process receives expected message IDs.
         cli = subprocess.run(
-            [BIN / "antcolony", "--json", "--non-interactive", "inbox", "pd-routing"],
-            env={**self.lab.env, "ANTCOLONY_URL": f"http://127.0.0.1:{self.port}",
-                 "ANTCOLONY_TOKEN": self.lab.tokens["cache-b"]},
+            [BIN / "agentant", "--json", "--non-interactive", "inbox", "pd-routing"],
+            env={**self.lab.env, "AGENTANT_URL": f"http://127.0.0.1:{self.port}",
+                 "AGENTANT_TOKEN": self.lab.tokens["cache-b"]},
             cwd=ROOT, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=15,
         )
         console = subprocess.run(
             ["node", "--input-type=module"], cwd=ROOT / "apps/console",
-            env={**self.lab.env, "ANTCOLONY_LAB_ORIGIN": f"http://127.0.0.1:{other}",
-                 "ANTCOLONY_LAB_TOKEN": self.lab.tokens["tablet"]},
+            env={**self.lab.env, "AGENTANT_LAB_ORIGIN": f"http://127.0.0.1:{other}",
+                 "AGENTANT_LAB_TOKEN": self.lab.tokens["tablet"]},
             text=True, capture_output=True, timeout=15, input="""
                 import { connect } from './src/api.ts'
-                const origin = process.env.ANTCOLONY_LAB_ORIGIN
+                const origin = process.env.AGENTANT_LAB_ORIGIN
                 const transport = (path, init) => {
                     const url = new URL(path, origin)
                     if (url.origin !== origin || !url.pathname.startsWith('/ant/v1/')) throw Error()
                     return fetch(url, init)
                 }
                 const life = new AbortController()
-                const client = await connect(process.env.ANTCOLONY_LAB_TOKEN, life.signal,
+                const client = await connect(process.env.AGENTANT_LAB_TOKEN, life.signal,
                                              () => life.abort(), transport)
                 const rows = await client.inbox()
                 console.log(JSON.stringify(rows.map(r => [r.message_id, r.delivery_id, r.state])))

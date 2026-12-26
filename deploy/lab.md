@@ -1,4 +1,4 @@
-# AntColony · Linux 本机体验包
+# AgentAnt · Linux 本机体验包
 
 只运行合成样例，不接现有数据库、实际模型、企业身份或真实资料。包内含已编译的客户端、Proxy、Worker、Collector、空库迁移程序、静态工作台和本机夹具；不需要安装 Rust、Node.js 或 pnpm。这不是生产镜像或试点批准。
 
@@ -8,22 +8,22 @@
 
 ```bash
 printf '%s  %s\n' "$EXPECTED" "$ARCHIVE" | sha256sum --check - &&
-  dest=$(mktemp -d "$HOME/antcolony-XXXXXXXX") &&
+  dest=$(mktemp -d "$HOME/agentant-XXXXXXXX") &&
   tar -xzf "$ARCHIVE" -C "$dest" &&
-  cd "$dest/antcolony-lab" &&
+  cd "$dest/agentant-lab" &&
   python3 -I -B run_lab.py --verify-only &&
 python3 -I -B run_lab.py --knowledge
 ```
 
-若已解压并校验，直接在 `antcolony-lab` 中运行最后一条命令即可。打开 `http://127.0.0.1:8787/console/`。按启动输出找到本轮临时目录，用两个标签页分别粘贴 `route-a` 和 `cache-b` 文件内容。甲向乙发送私信，乙点 **Reply**。用 `review-c` 验证丙收不到这两封信。审批时点 **Owner proof**，甲使用 `owner-a`，乙使用 `owner-b`。只使用自己的临时凭据，不复制到其他设备。
+若已解压并校验，直接在 `agentant-lab` 中运行最后一条命令即可。打开 `http://127.0.0.1:8787/console/`。按启动输出找到本轮临时目录，用两个标签页分别粘贴 `route-a` 和 `cache-b` 文件内容。甲向乙发送私信，乙点 **Reply**。用 `review-c` 验证丙收不到这两封信。审批时点 **Owner proof**，甲使用 `owner-a`，乙使用 `owner-b`。只使用自己的临时凭据，不复制到其他设备。
 
 在另一终端进入解包目录，设 `LAB` 为本轮临时目录，`REPO` 为打印的合成 `git-methods` 仓库路径。只在 `--knowledge` 模式下：
 
 ```bash
-ANTCOLONY_URL=http://127.0.0.1:8787 bin/antcolony capabilities
+AGENTANT_URL=http://127.0.0.1:8787 bin/agentant capabilities
 bin/ant-collector scan --source git-methods --root "$REPO"
-export ANTCOLONY_INGEST_URL=http://127.0.0.1:8788
-site() { ANTCOLONY_SITE_TOKEN="$(<"$LAB/sites/git-methods")" bin/ant-collector "$@" --source git-methods --root "$REPO"; }
+export AGENTANT_INGEST_URL=http://127.0.0.1:8788
+site() { AGENTANT_SITE_TOKEN="$(<"$LAB/sites/git-methods")" bin/ant-collector "$@" --source git-methods --root "$REPO"; }
 ```
 
 甲在 **Sources** 登记 `git-methods`，选甲乙作为读者，点击 **Request preview** 并确认。站点终端执行 `site preview`。甲刷新预览，检查与 `scan` 结果一致后批准；站点终端再执行 `site upload`。等到 `published`，乙在 **Evidence** 查 `Align the measurement`，丙应没有结果。用 **Withdraw source** 撤下资料，再试旧引用。`svc-results` 的两份合成报告在 `tests/fixtures/svc-results`，仅限任务 `t-42`，由乙另行登记和审批，必须换用自己的站点身份。

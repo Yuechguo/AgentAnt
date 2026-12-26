@@ -10,14 +10,14 @@ from test_service import LabCase
 
 GROUP, TASK = "pd-routing", "t-42"
 AGENTS = {"a": "route-a", "b": "cache-b", "c": "review-c"}
-CLI = [BIN / "antcolony", "--json", "--non-interactive"]
+CLI = [BIN / "agentant", "--json", "--non-interactive"]
 
 
 class CliWorkflow(LabCase):
     def setUp(self):
         super().setUp()
-        self.env = {**self.lab.env, "ANTCOLONY_URL": f"http://127.0.0.1:{self.port}"}
-        self.store = self.lab.root / ".antcolony"
+        self.env = {**self.lab.env, "AGENTANT_URL": f"http://127.0.0.1:{self.port}"}
+        self.store = self.lab.root / ".agentant"
         self.logins, self.sessions = {}, {}
 
     def credentials(self):
@@ -85,7 +85,7 @@ class CliWorkflow(LabCase):
 
     def test_personal_find_and_preview_work_offline_and_skip_unselected_text(self):
         export, doc, pin = self.personal_export()
-        self.env.update(ANTCOLONY_URL="not-an-origin", ANTCOLONY_TOKEN="invalid credential")
+        self.env.update(AGENTANT_URL="not-an-origin", AGENTANT_TOKEN="invalid credential")
         find = ("local-memory", "find", "--export", export)
         selected = {"project": "pd", "since": 100, "until": 101}
         self.assertEqual(self.cli(None, *find, body=selected)["hits"],
@@ -329,6 +329,7 @@ class CliWorkflow(LabCase):
                     request(8, "tools/call", name="task_get", arguments={"task_id": TASK})]
         rpc = self.cli("b", "mcp", stream=True, body="".join(json.dumps(m) + "\n" for m in messages))
         self.assertEqual([v["id"] for v in rpc], list(range(1, 9)))
+        self.assertEqual(rpc[0]["result"]["serverInfo"]["name"], "agentant-read-only")
         tools = rpc[1]["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, {"group_members", "mail_inbox", "task_list",
                          "task_get", "context_get", "knowledge_search", "asset_read"})

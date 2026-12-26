@@ -1,4 +1,4 @@
-# agent-ant 团队记忆与多 Agent 协作服务：开发执行计划
+# AgentAnt 团队记忆与多 Agent 协作服务：开发执行计划
 
 > 阶段 1B–3 · 本机隔离实现和验证 · G0 尚未放行 · 2026-12-26 · [设计文档](./agent-ant-memory-design.md) · [架构图](./agent-ant-architecture.svg) · [验收定义 T01–T27](./agent-ant-memory-design.md#checks)
 >
@@ -104,12 +104,12 @@ MCP Agent Mail 借鉴收发语义，Paperclip 借鉴任务与审批，MemOS 借�
 <a id="build"></a>
 ## 4. 代码组织与自研组件
 
-### 4.1 `AntColony` 单仓库与 Cargo Workspace
+### 4.1 `AgentAnt` 单仓库与 Cargo Workspace
 
 根目录 `Cargo.toml` 用 `[workspace]` 显式列出 Rust 应用、业务库和适配器。统一管理公共依赖，提交 `Cargo.lock` 和 `rust-toolchain.toml`。`apps/console` 使用独立的 `package.json` 和 `pnpm-lock.yaml`，不加入 Cargo Workspace。以下是目标布局，按工单逐步创建，首版不为可选功能建立空服务。
 
 ```text
-AntColony/
+AgentAnt/
   apps/          proxy、worker、collector、ant；后续增加 mcp-server（Rust 二进制）
   apps/console/  React + TypeScript 控制台，独立构建
   crates/        业务领域库、application 用例层和独立 client 库
@@ -122,7 +122,7 @@ AntColony/
   docs/          决策记录、设计和运行手册
 ```
 
-以上是目标拆分。**当前实现**为 [12 个 Cargo 包](../Cargo.toml)：`apps/{proxy,worker,collector,ant}`、`crates/{application,client,mail,ports,tasks}`、`adapters/{postgres,knowledge,memory}`。`apps/ant` 的 `antcolony` 同时提供 CLI、只读 MCP 和门铃。协作与站点导入复用 `ant-proxy` 的构建，分进程、分监听端口、分数据库角色；`ant-worker` 只发提示。`adapters/postgres/src/` 负责事务、权限投影和交接快照；任务、卡片、知识、私有库、FDE、配额和模型记录按模块隔离。下列负责人的目标模块名不表示同名独立包、服务或生产镜像已存在。
+以上是目标拆分。**当前实现**为 [12 个 Cargo 包](../Cargo.toml)：`apps/{proxy,worker,collector,ant}`、`crates/{application,client,mail,ports,tasks}`、`adapters/{postgres,knowledge,memory}`。`apps/ant` 的 `agentant` 同时提供 CLI、只读 MCP 和门铃。协作与站点导入复用 `ant-proxy` 的构建，分进程、分监听端口、分数据库角色；`ant-worker` 只发提示。`adapters/postgres/src/` 负责事务、权限投影和交接快照；任务、卡片、知识、私有库、FDE、配额和模型记录按模块隔离。下列负责人的目标模块名不表示同名独立包、服务或生产镜像已存在。
 
 **模块与负责人：**
 
@@ -162,7 +162,7 @@ AntColony/
 
 目标：先证明关键承诺可以兑现。W1 开始 PRE01–PRE08，W1–W2 做 R01–R06；不把上游产品安装成功当作业务验证成功。
 
-`make sandbox` 启动合成协作服务；`make sandbox-knowledge` 另起独立站点入口和发布循环。CLI 名为 `antcolony`，避免与同名系统工具冲突。线上协议形态已在本机回环实测，真实 SSO、资料授权及跨故障域主备证据未齐，**G0 未放行**。见[G0 原始记录](./ready/README.md)与[当前实现差异](./ready/implementation.md)。
+`make sandbox` 启动合成协作服务；`make sandbox-knowledge` 另起独立站点入口和发布循环。CLI 名为 `agentant`，避免与同名系统工具冲突。线上协议形态已在本机回环实测，真实 SSO、资料授权及跨故障域主备证据未齐，**G0 未放行**。见[G0 原始记录](./ready/README.md)与[当前实现差异](./ready/implementation.md)。
 
 **W2 · 建骨架和判定工具**
 
@@ -276,11 +276,11 @@ AntColony/
 2. 甲建组，乙丙接受邀请，各自选定 Agent。甲创建 `t-42`；甲乙在任务线程握手、各完成一轮无新增异议的讨论，确认 `plan-4`。创建工作项，并发认领，核对一个成功、另一个冲突。
 3. K 以获批清单导入 Git 样本和服务机摘要，等到 `published`。甲把 `ctx-a7@3` 仅授予乙，在无历史私信的情况下发送问题并记录 `message_id`。用原幂等键重试，核对返回的 ID 相同，再退出。
 4. 乙断开通知连接后重新拉取，依次确认接收和已读。检索方法卡，打开正确 Git 提交和 `ev-12@r5`。回复须说明窗口不同、分母未核验，附受控引用；另行确认原信处理完成，并发布一张任务交接卡。
-5. 甲在没有旧配置的新设备上登录，用 `antcolony init` 选择已有 `route-a`，通过 `antcolony status` 和 `antcolony resume` 发现任务。核对 `bootstrap` 的计划、负责人、待办、未读数和下一步，再打开回复。检查没有新建同名 Agent，也没有重复执行任务。实际合成版本 ID 为 `ev-12:r5`，`ev-12@r5` 是文档展示名。
+5. 甲在没有旧配置的新设备上登录，用 `agentant init` 选择已有 `route-a`，通过 `agentant status` 和 `agentant resume` 发现任务。核对 `bootstrap` 的计划、负责人、待办、未读数和下一步，再打开回复。检查没有新建同名 Agent，也没有重复执行任务。实际合成版本 ID 为 `ev-12:r5`，`ev-12@r5` 是文档展示名。
 6. 丙能看任务状态，但从消息 ID、受限卡片、搜索和通知均取不到私有标记。甲切到 `isolated-lab`，同样不能带出 `pd-routing` 历史。
 7. 撤销乙对样本的读取权，重复打开旧引用；再退组重加，验证旧游标不能找回旧投递。分别记录来源变化、平台提交、首次拒读和后台清理完成时间。
 
-**D36，真实运行时**：在另一个无历史线程的组重复上述业务路径。甲乙使用 PRE04 指定的两种运行时和已批准的原有模型连接，Agent 通过 `antcolony --json --non-interactive ...` 自行发现收件人、任务、信件和引用。中途关闭一端，在干净环境恢复；不要求关闭的 IDE 自动应答。人可以下达业务目标、选择身份、审批和独立复核，不能代跑命令、粘贴对象 ID、复制配置或传递正文。记录脱敏调用结果和人工介入原因。缺少任一运行时只记“未验证”，D21 不能代签 T27。
+**D36，真实运行时**：在另一个无历史线程的组重复上述业务路径。甲乙使用 PRE04 指定的两种运行时和已批准的原有模型连接，Agent 通过 `agentant --json --non-interactive ...` 自行发现收件人、任务、信件和引用。中途关闭一端，在干净环境恢复；不要求关闭的 IDE 自动应答。人可以下达业务目标、选择身份、审批和独立复核，不能代跑命令、粘贴对象 ID、复制配置或传递正文。记录脱敏调用结果和人工介入原因。缺少任一运行时只记“未验证”，D21 不能代签 T27。
 
 ### 6.2 可重复的验证方法
 
@@ -401,7 +401,7 @@ G3 后可独立立项。复用 P/U 时与 §7 错开，另有负责人时才并�
 
 本地交付使用 `make package-lab`，输出 `artifacts/` 下的 Linux 同架构归档与 SHA-256。解包后按[体验包手册](../deploy/lab.md)运行，无需 Rust 或 Node.js。打包程序只收指定 release 程序、工作台、夹具和启动器；同一输入可重复打包。它没有生产配置、用户数据或签名，也不满足以下正式 OCI 和跨平台分发要求。
 
-- [ ] 从同一提交分别构建 Rust release 二进制和 React 静态资源。按目标平台分发 `antcolony` 与 `ant-collector`；Proxy 和 Worker 镜像、控制台静态包分别记录版本、校验值和兼容的 API 版本。试点终端无需安装 Rust 或 Node.js 工具链。
+- [ ] 从同一提交分别构建 Rust release 二进制和 React 静态资源。按目标平台分发 `agentant` 与 `ant-collector`；Proxy 和 Worker 镜像、控制台静态包分别记录版本、校验值和兼容的 API 版本。试点终端无需安装 Rust 或 Node.js 工具链。
 - [ ] V 记录构建和配置版本、资源预算、执行与复核人、值守联系人、回退版本和恢复点。P 验证同步持久化和单一写主，先扩表再回填和切流。旧实例全部退出且回退窗口结束后，才允许另一次变更删除旧结构。
 - [ ] 先部署基础依赖、权限与 API，再启动通知 Worker、MEMDB 导入角色、连接器和客户端。首次部署不启用历史导入、自动应答、模型转发或记录。
 - [ ] 只开一个白名单组。先用合成数据验证登录、首封私信、查证、撤权、退出和关停；满足 §6.3 后才允许该组使用获准资料。导入失败不影响已可用邮箱。

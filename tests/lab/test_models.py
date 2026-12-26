@@ -34,8 +34,8 @@ class Models(LabCase):
         self.addCleanup(lambda: self.assertFalse(self.mock.bad_wire.is_set(), "unexpected mock wire fields"))
         self.proxy, self.port = self.lab.proxy(
             **self.mock.env, http_proxy=trap.origin, HTTP_PROXY=trap.origin, ALL_PROXY=trap.origin,
-            ANTCOLONY_MODEL_A_REVIEW='{"endpoint":"not-accepted"}',
-            ANTCOLONY_TOKEN_FACTORY_REVIEW=json.dumps({
+            AGENTANT_MODEL_A_REVIEW='{"endpoint":"not-accepted"}',
+            AGENTANT_TOKEN_FACTORY_REVIEW=json.dumps({
                 k: "ref:synthetic" for k in ("deployment_ref", "protocol_ref", "auth_ref", "quota_ref")
             }),
         )
@@ -91,8 +91,8 @@ class Models(LabCase):
     def test_switch_origin_owner_grants_blind_and_denied_inputs(self):
         self.invoke(port=self.ordinary, status=404)
         self.assertFalse(self.request(CONTROL, owner=self.a, port=self.ordinary)["available"])
-        for env in ({"ANTCOLONY_MODEL_MOCK_ORIGIN": self.mock.origin}, {"ANTCOLONY_MODEL_MOCK": "1"},
-                    {**self.mock.env, "ANTCOLONY_MODEL_MOCK_ORIGIN": self.mock.origin + "/arbitrary"}):
+        for env in ({"AGENTANT_MODEL_MOCK_ORIGIN": self.mock.origin}, {"AGENTANT_MODEL_MOCK": "1"},
+                    {**self.mock.env, "AGENTANT_MODEL_MOCK_ORIGIN": self.mock.origin + "/arbitrary"}):
             proc, port = self.lab.proxy(**env)
             try:
                 self.invoke(port=port, status=404)

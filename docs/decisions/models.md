@@ -21,7 +21,7 @@ python3 -B -m unittest discover -s tests/lab -p test_models.py -v
 python3 -B tests/lab/model_compare.py --samples 100
 ```
 
-`tests/lab/model_lab.py` 的 `prepare(lab)` 只给实验组和明确的会话配置上限，`review-c` 是禁止入口的盲审样本。`upstream()` 绑定 `127.0.0.1` 的随机空闲端口；`lab.proxy(**mock.env)` 同时传入 `ANTCOLONY_MODEL_MOCK=1` 和 `ANTCOLONY_MODEL_MOCK_ORIGIN=http://127.0.0.1:<port>`。端口须为规范十进制 1024–65535，不接受尾斜线、DNS 名、路径、用户信息或查询串。上游固定为该地址的 `/v1/chat/completions`。启动时锁定地址，Owner 同意绑定这个地址的摘要；换端口要重新授权。不要把开关指向其他本机进程。
+`tests/lab/model_lab.py` 的 `prepare(lab)` 只给实验组和明确的会话配置上限，`review-c` 是禁止入口的盲审样本。`upstream()` 绑定 `127.0.0.1` 的随机空闲端口；`lab.proxy(**mock.env)` 同时传入 `AGENTANT_MODEL_MOCK=1` 和 `AGENTANT_MODEL_MOCK_ORIGIN=http://127.0.0.1:<port>`。端口须为规范十进制 1024–65535，不接受尾斜线、DNS 名、路径、用户信息或查询串。上游固定为该地址的 `/v1/chat/completions`。启动时锁定地址，Owner 同意绑定这个地址的摘要；换端口要重新授权。不要把开关指向其他本机进程。
 
 T14 独立脚本固定并发 1、每次新建连接、相同请求和上游、3 个内容块及 6 ms 间隔，分直连、经代理不记录、Trace、脱敏片段四组，各预热一次后取最近秩 P95/P99。TTFT 截止第一个非空 `delta.content`，不把角色包算作 token。报告还含 Linux `/proc` 的 Proxy CPU 秒差、当前 RSS、进程累计峰值 RSS、描述符数、取消和停止读取时的上游断连时间、在途数及两个并发位复用检查。两次采样的联测仅验证脚本路径；不作为延迟结论。清除未轮询的待发帧另有 Rust 单测。上游断开不等于操作系统立即归还所有 RSS。
 
@@ -54,4 +54,4 @@ T14 独立脚本固定并发 1、每次新建连接、相同请求和上游、3 
 - 控制与删除使用公共事务、审计与回执。不可重放的数据面在公共 `Flow` 短事务中单独写一次性摘要 `H(session_id,H(key))` 和组级计量，不进通用审计或操作回放，`off` 不写私有记录。共享数据库按 UTC 分钟限速、按日计预算；先保守预留消息字节数加 32 和 `max_tokens`，已知用量据实结算，未知或结算失败保留预留额。
 - 写入时记录到期时间取会话、路由、资料授权、来源批次和配置保留期（最长一天）的最早值，续期不延长已有记录。到期立即不可读，原会话读列表或写记录时回收。匿名防重摘要在会话到期后按整点分批清理。闲置实验库由沙箱退出销毁；尚无生产清理调度或备份擦除机制。
 - 每进程最多 2 个上游请求、4 个待释放的 HTTP 流响应体，禁止代理环境变量、重定向、重试和连接复用。32 KiB 请求、64 KiB 普通响应、单帧 16 KiB、每流 8 MiB/8192 事件；应用只留一个待发帧。连接 500 ms、上游读 1.2 s、总计 5 s、下游停读 500 ms。发送前、每个有效事件、空闲时和结算时重验授权；不跨网络持有数据库事务。断开或停读即取消上游并清空待发槽，已交给 HTTP 栈的数据不可追回；未轮询的下游套接字由 HTTP 栈和对端关闭。
-- `ANTCOLONY_MODEL_A_REVIEW` 只校验 `provider_ref, protocol_ref, region_ref, credential_ref`；`ANTCOLONY_TOKEN_FACTORY_REVIEW` 只校验 `deployment_ref, protocol_ref, auth_ref, quota_ref`。均为 JSON 对象，值如 `ref:lab-only`，禁止实际凭据。缺件、格式错、形式完整分别显示 `disabled_missing / disabled_invalid / disabled_unverified`，均无传输能力；这不是供应商协议。实验没有部署、真实 T14/T22/T24、生产加密存储或外部遥测导出验证，不能据此开放任何真实路由。
+- `AGENTANT_MODEL_A_REVIEW` 只校验 `provider_ref, protocol_ref, region_ref, credential_ref`；`AGENTANT_TOKEN_FACTORY_REVIEW` 只校验 `deployment_ref, protocol_ref, auth_ref, quota_ref`。均为 JSON 对象，值如 `ref:lab-only`，禁止实际凭据。缺件、格式错、形式完整分别显示 `disabled_missing / disabled_invalid / disabled_unverified`，均无传输能力；这不是供应商协议。实验没有部署、真实 T14/T22/T24、生产加密存储或外部遥测导出验证，不能据此开放任何真实路由。

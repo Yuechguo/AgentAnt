@@ -33,7 +33,7 @@ class Jobs(unittest.TestCase):
     def setUp(self):
         self.lab = self.enterContext(disposable())
         self.sql = self.lab.sql
-        self.env = {**self.lab.env, "ANTCOLONY_LAB_SOCKET": str(self.lab.root)}
+        self.env = {**self.lab.env, "AGENTANT_LAB_SOCKET": str(self.lab.root)}
         self.client = [BIN / "examples/lab_jobs"]
 
     def send(self, command):
@@ -335,7 +335,7 @@ class Jobs(unittest.TestCase):
                    has_table_privilege('ant_proxy','job_runs','SELECT'),
                    has_table_privilege('ant_worker','job_resources','SELECT');
         """), "f|f|f|f|f|f|f|f")
-        bad_env = {**self.env, "ANTCOLONY_LAB_SOCKET": str(self.lab.root / "data")}
+        bad_env = {**self.env, "AGENTANT_LAB_SOCKET": str(self.lab.root / "data")}
         bad = subprocess.run(self.client, env=bad_env, input='{"op":"reconcile"}\n',
                              capture_output=True, text=True, timeout=5)
         self.assertNotEqual(bad.returncode, 0)

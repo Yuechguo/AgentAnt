@@ -14,7 +14,7 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARIES = ("antcolony", "ant-proxy", "ant-worker", "ant-collector", "examples/lab_migrate")
+BINARIES = ("agentant", "ant-proxy", "ant-worker", "ant-collector", "examples/lab_migrate")
 FIXTURES = (
     "tests/__init__.py", "tests/isolation/git_methods.py",
     "tests/lab/sandbox.py", "tests/lab/loopback.py", "tests/lab/model_lab.py", "tests/lab/support_lab.py",
@@ -81,7 +81,7 @@ def package(root, release):
                 tarfile.open(mode="w|", fileobj=gz) as archive:
             def add(name, data, executable=False):
                 # No local paths, account names, timestamps or file modes in the tar headers.
-                header = tarfile.TarInfo("antcolony-lab/" + name)
+                header = tarfile.TarInfo("agentant-lab/" + name)
                 header.mode = 0o700 if executable else 0o600
                 header.size = len(data)
                 archive.addfile(header, io.BytesIO(data))
@@ -94,7 +94,7 @@ def package(root, release):
         tmp.flush()
         tmp.seek(0)
         sha = hashlib.file_digest(tmp, "sha256").hexdigest()
-        output = out / f"antcolony-lab-{version}-linux-{arch}-{sha[:16]}.tar.gz"
+        output = out / f"agentant-lab-{version}-linux-{arch}-{sha[:16]}.tar.gz"
         try:
             os.link(tmp.name, output)
         except FileExistsError:

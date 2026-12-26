@@ -20,7 +20,7 @@
 
 ## CLI 互通用 Node 客户端
 
-保留原 `apps/console/tests/proxy.live.ts`。另用仓库的 Node 24 运行 `node apps/console/tests/interop.ts`，由隔离测试工具注入 `ANTCOLONY_LAB_ORIGIN=http://127.0.0.1:<端口>` 和 `ANTCOLONY_LAB_TOKEN`（Agent 会话）；不要将令牌放入命令行或日志。每次从 stdin 读取一个 JSON 对象，stdout 仅返回一份 JSON 元数据，不输出信件、证据正文或检索片段。复用控制台的真实传输和响应校验，无浏览器、无 Vite 服务。
+保留原 `apps/console/tests/proxy.live.ts`。另用仓库的 Node 24 运行 `node apps/console/tests/interop.ts`，由隔离测试工具注入 `AGENTANT_LAB_ORIGIN=http://127.0.0.1:<端口>` 和 `AGENTANT_LAB_TOKEN`（Agent 会话）；不要将令牌放入命令行或日志。每次从 stdin 读取一个 JSON 对象，stdout 仅返回一份 JSON 元数据，不输出信件、证据正文或检索片段。复用控制台的真实传输和响应校验，无浏览器、无 Vite 服务。
 
 以下 ID 来自 `contracts/examples/inbox.json`，联测时换为 CLI 发送和 Node 收件实际返回的 ID。每个新写操作用独立键，同一操作重试保持原键与内容。
 

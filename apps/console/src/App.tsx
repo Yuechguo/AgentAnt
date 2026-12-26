@@ -62,7 +62,7 @@ export function App() {
               <ellipse cx="17" cy="24" rx="3.5" ry="4" />
             </g>
           </svg>
-          AntColony <span className="sandbox">Sandbox</span>
+          AgentAnt <span className="sandbox">Sandbox</span>
         </div>
         {session && <button className="secondary" onClick={() => end()}>{busy ? 'Cancel' : 'Switch session'}</button>}
       </div>

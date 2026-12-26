@@ -77,8 +77,8 @@ class Imports:
     def collect(self, action):
         result = subprocess.run(
             [self.lab.bins / "ant-collector", action, "--source", "git-methods", "--root", self.repo],
-            env={**self.lab.env, "ANTCOLONY_SITE_TOKEN": self.site,
-                 "ANTCOLONY_INGEST_URL": f"http://127.0.0.1:{self.site_port}"},
+            env={**self.lab.env, "AGENTANT_SITE_TOKEN": self.site,
+                 "AGENTANT_INGEST_URL": f"http://127.0.0.1:{self.site_port}"},
             stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         require(result.returncode == 0, f"collector {action} failed")
         return json.loads(result.stdout)

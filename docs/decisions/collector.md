@@ -35,7 +35,7 @@ PY
 
 ## 明确选择，分两次传输
 
-先由隔离实验环境创建独立的导入监听器与短期站点身份，并通过环境注入 `ANTCOLONY_INGEST_URL=http://127.0.0.1:<端口>` 及 `ANTCOLONY_SITE_TOKEN`。令牌按来源分配，不传入 argv，不读取 `ANTCOLONY_TOKEN`。只接受带端口的 HTTP 回环 IP 字面量，路径为空或 `/ingest/v1`；禁用代理、重定向与隐式重试。此处没有生产 mTLS。
+先由隔离实验环境创建独立的导入监听器与短期站点身份，并通过环境注入 `AGENTANT_INGEST_URL=http://127.0.0.1:<端口>` 及 `AGENTANT_SITE_TOKEN`。令牌按来源分配，不传入 argv，不读取 `AGENTANT_TOKEN`。只接受带端口的 HTTP 回环 IP 字面量，路径为空或 `/ingest/v1`；禁用代理、重定向与隐式重试。此处没有生产 mTLS。
 
 ```sh
 # Owner 经 Proxy 登记并发起该来源预览后；REPO 为仍存活的合成 Git 根

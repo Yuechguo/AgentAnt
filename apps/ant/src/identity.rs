@@ -16,7 +16,7 @@ use crate::{
 
 #[derive(Args, Default, PartialEq)]
 pub struct Selection {
-    /// Override ANTCOLONY_URL for this command only.
+    /// Override AGENTANT_URL for this command only.
     #[arg(long, global = true)]
     server: Option<String>,
     #[arg(long, global = true)]
@@ -188,10 +188,10 @@ fn key_or_new(key: Option<String>) -> String {
 
 impl Context {
     pub fn new(select: Selection) -> CliResult<Self> {
-        let legacy = env::var_os("ANTCOLONY_TOKEN").is_some();
+        let legacy = env::var_os("AGENTANT_TOKEN").is_some();
         if legacy && select != Selection::default() {
             return Err(Error::InvalidInput(
-                "unset ANTCOLONY_TOKEN before selecting an identity or server",
+                "unset AGENTANT_TOKEN before selecting an identity or server",
             )
             .into());
         }
@@ -264,7 +264,7 @@ impl Context {
     fn owner(&self) -> CliResult<(Client, Login, Store)> {
         if !self.owner_scope() {
             return Err(Error::InvalidInput(
-                "use an Owner login without Agent session selectors or ANTCOLONY_TOKEN",
+                "use an Owner login without Agent session selectors or AGENTANT_TOKEN",
             )
             .into());
         }

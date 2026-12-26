@@ -6,6 +6,7 @@ and a disposable synthetic PG cluster are used. No production URL or DSN.
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,25 +17,33 @@ from tests.ha.local import Candidate, require, wait_for
 from tests.lab import sandbox
 
 BASELINE = sandbox.ROOT / "local" / "d03"
-NAMES = ("antcolony", "ant-proxy", "ant-worker")
+SERVICES = ("ant-proxy", "ant-worker")
 GROUP = "pd-routing"
 
 
-def digests(directory):
+def retained_cli(directory):
+    # This private snapshot holds exactly three executables. Preserve the
+    # original CLI filename: it also identifies that build's environment prefix.
+    require(directory.is_dir() and not directory.is_symlink(), "missing local D03 snapshot")
+    names = [p.name for p in directory.iterdir() if p.name not in SERVICES]
+    require(len(names) == 1 and re.fullmatch(r"[a-z][a-z0-9]*", names[0]), "expected one D03 CLI")
+    return names[0]
+
+
+def digests(directory, cli_name):
     result = {}
-    for name in NAMES:
+    for name in (cli_name, *SERVICES):
         path = directory / name
         require(path.is_file() and not path.is_symlink(), "missing local binary: " + name)
         with path.open("rb") as stream:
-            result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+            result["cli" if name == cli_name else name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
 
 
 def cli(lab, port, actor, *args, status=0):
     proc = subprocess.run(
-        [lab.bins / "antcolony", "--json", "--non-interactive", *args],
-        env={**lab.env, "ANTCOLONY_TOKEN": lab.tokens[actor],
-             "ANTCOLONY_URL": f"http://127.0.0.1:{port}"},
+        [lab.bins / lab.cli_name, "--json", "--non-interactive", *args],
+        env={**lab.env, **lab.settings(TOKEN=lab.tokens[actor], URL=f"http://127.0.0.1:{port}")},
         cwd=lab.root, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=15,
     )
     require(not any(t in proc.stdout + proc.stderr for t in lab.tokens.values()), "credential echoed")
@@ -45,11 +54,13 @@ def cli(lab, port, actor, *args, status=0):
 def run(directory):
     run_id = uuid4().hex
     print(json.dumps({"case": "D34", "run_id": run_id, "event": "start", "synthetic": True}), flush=True)
-    previous = digests(directory)
-    current = digests(sandbox.BIN)
-    require(all(previous[n] != current[n] for n in NAMES), "builds must be distinct")
+    old_cli = retained_cli(directory)
+    previous = digests(directory, old_cli)
+    current = digests(sandbox.BIN, sandbox.Lab.cli_name)
+    require(all(previous[n] != current[n] for n in current), "builds must be distinct")
     with sandbox.disposable() as fixture:
         old, new = (Candidate(fixture, path) for path in (directory, sandbox.BIN))
+        old.cli_name = old_cli
         _, p0 = old.proxy()
         _, p1 = new.proxy()
         expected = json.loads((sandbox.ROOT / "tests/contracts/d03.json").read_text())["capabilities"]
@@ -84,7 +95,8 @@ def run(directory):
             sandbox.stop_process(worker)
         require(fixture.sql("SELECT count(*), count(DISTINCT message_id) FROM messages") == "4|4",
                 "unexpected application writes")
-    require(previous == digests(directory) and current == digests(sandbox.BIN), "binary changed during test")
+    require(previous == digests(directory, old_cli) and current == digests(sandbox.BIN, sandbox.Lab.cli_name),
+            "binary changed during test")
     print(json.dumps({"case": "D34", "run_id": run_id, "event": "local_pass", "synthetic": True,
                       "d03": previous, "current": current, "accepted": 4,
                       "replayed": 4, "event_position": 4, "collector_baseline": False}))
@@ -92,16 +104,17 @@ def run(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--save-d03", action="store_true",
-                        help="test the previous target/release and preserve it once under ignored local/d03")
+    parser.add_argument("--save-d03", nargs="?", const=sandbox.Lab.cli_name, metavar="CLI",
+                        help="preserve the previous release under local/d03; specify its original CLI name")
     args = parser.parse_args()
-    if not args.save_d03:
+    if args.save_d03 is None:
         run(BASELINE)
         return
+    require(re.fullmatch(r"[a-z][a-z0-9]*", args.save_d03), "invalid D03 CLI name")
     require(not BASELINE.exists(), "refusing to replace a previous baseline")
     BASELINE.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BASELINE.parent) as tmp:
-        for name in NAMES:
+        for name in (args.save_d03, *SERVICES):
             shutil.copy2(sandbox.BIN.parent / "release" / name, Path(tmp) / name)
         run(Path(tmp))
         Path(tmp).rename(BASELINE)

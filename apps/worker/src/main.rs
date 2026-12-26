@@ -9,7 +9,7 @@ use tokio::time::{MissedTickBehavior, interval, timeout};
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), &'static str> {
     let url =
-        std::env::var("ANTCOLONY_DATABASE_URL").map_err(|_| "Missing ANTCOLONY_DATABASE_URL")?;
+        std::env::var("AGENTANT_DATABASE_URL").map_err(|_| "Missing AGENTANT_DATABASE_URL")?;
     let db = Database::connect(&url)
         .await
         .map_err(|_| "Database unavailable")?;

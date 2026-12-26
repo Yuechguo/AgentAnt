@@ -38,8 +38,8 @@ pub(super) fn route() -> Option<&'static Mock> {
     static ROUTE: OnceLock<Option<Mock>> = OnceLock::new();
     ROUTE
         .get_or_init(|| {
-            let flag = env::var("ANTCOLONY_MODEL_MOCK").ok()?;
-            let origin = env::var("ANTCOLONY_MODEL_MOCK_ORIGIN").ok()?;
+            let flag = env::var("AGENTANT_MODEL_MOCK").ok()?;
+            let origin = env::var("AGENTANT_MODEL_MOCK_ORIGIN").ok()?;
             let url = endpoint(&flag, &origin)?;
             let client = Client::builder()
                 .no_proxy()
@@ -117,9 +117,9 @@ const A: &[&str] = &[
 const FACTORY: &[&str] = &["deployment_ref", "protocol_ref", "auth_ref", "quota_ref"];
 
 pub(super) fn providers() -> Value {
-    let a = Disabled::inspect(env::var("ANTCOLONY_MODEL_A_REVIEW").ok().as_deref(), A);
+    let a = Disabled::inspect(env::var("AGENTANT_MODEL_A_REVIEW").ok().as_deref(), A);
     let factory = Disabled::inspect(
-        env::var("ANTCOLONY_TOKEN_FACTORY_REVIEW").ok().as_deref(),
+        env::var("AGENTANT_TOKEN_FACTORY_REVIEW").ok().as_deref(),
         FACTORY,
     );
     json!({"openai":"disabled","a":a.0,"token-factory":factory.0})

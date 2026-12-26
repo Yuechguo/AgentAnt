@@ -96,14 +96,14 @@ export async function interop(data: unknown, origin: string, token: string) {
 
 if (import.meta.main) {
   try {
-    const token = process.env.ANTCOLONY_LAB_TOKEN ?? ''
+    const token = process.env.AGENTANT_LAB_TOKEN ?? ''
     let data = ''
     process.stdin.setEncoding('utf8')
     for await (const chunk of process.stdin) {
       data += chunk
       if (data.length > 256 * 1024) throw new ProxyError('Input too long.', 400)
     }
-    const result = await interop(JSON.parse(data), process.env.ANTCOLONY_LAB_ORIGIN ?? '', token)
+    const result = await interop(JSON.parse(data), process.env.AGENTANT_LAB_ORIGIN ?? '', token)
     const output = JSON.stringify(result)
     if (output.includes(token)) throw new ProxyError('Unsafe output.')
     process.stdout.write(`${output}\n`)

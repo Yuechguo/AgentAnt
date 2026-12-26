@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: AntColony optional model gateway (synthetic loopback only)
+  title: AgentAnt optional model gateway (synthetic loopback only)
   version: 0.1.0
   description: |
     404 by default. No real backend is enabled. A fixed server-side loopback mock,

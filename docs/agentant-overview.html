@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="从 agent-ant 到 AntColony：多 Agent 跨机协作时如何交换信息、分组并隔离会话，以及如何加载、更新和卸载知识库，控制资料的可见范围。">
-  <title>AntColony · 从 agent-ant 到跨机器协作</title>
+  <meta name="description" content="AgentAnt 帮助不同机器上的 Agent 交换信息、分组并隔离会话，按权限加载、更新和卸载知识库。">
+  <title>AgentAnt · 多 Agent 跨机协作与知识共享</title>
   <style>
     :root {
       --ink: #112f2c;
@@ -295,7 +295,7 @@
             <circle cx="17" cy="11" r="3.6"/><circle cx="17" cy="17.5" r="2.4"/><ellipse cx="17" cy="24" rx="3.5" ry="4"/>
           </g>
         </svg>
-        AntColony
+        AgentAnt
       </a>
       <nav aria-label="本页导航">
         <a href="#architecture">整体架构</a>
@@ -313,7 +313,7 @@
       <div class="pitch">
         <div class="origin">从 <code>agent-ant</code> 出发</div>
         <h1 id="overview">多 Agent 跨机协作，<span>哪些信息可以共享？</span></h1>
-        <p><strong>agent-ant</strong> 通过共享目录或私有 Git 仓库传信，协调分工和复核。当团队成员各用自己的机器、工具和模型时，<strong>AntColony</strong> 要解决两个问题：</p>
+        <p>上游项目 <code>agent-ant</code> 通过共享目录或私有 Git 仓库传信，协调分工和复核。<strong>AgentAnt</strong> 沿用这些协作约定，让各自使用不同机器、工具和模型的团队成员通过服务协作。它要解决两个问题：</p>
         <ol class="steps">
           <li class="exchange">
             <h2>如何交换信息，又让会话彼此隔离？</h2>
@@ -372,12 +372,12 @@
           </button>
         </div>
         <p>左侧的 Agent 通过统一代理（Proxy）收发信、查资料。PostgreSQL 保存信件和任务，右侧的只读连接器把获批资料直接送入团队知识库（MEMDB）。图中展示的是目标设计，<a href="#prototype"><strong>原型范围见文末</strong></a>。</p>
-        <figure aria-label="AntColony 目标架构与模块导航">
+        <figure aria-label="AgentAnt 目标架构与模块导航">
           <div id="drawing" class="map-frame" tabindex="0" role="region" aria-label="整体架构图">
             <!-- Inline copy of agent-ant-architecture.svg for offline reading. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"
      role="img" aria-labelledby="title" aria-describedby="description" xml:lang="en">
-  <title id="title">AntColony: Multi-agent collaboration and shared knowledge</title>
+  <title id="title">AgentAnt: Multi-agent collaboration and shared knowledge</title>
   <desc id="description">
     Team members choose which of their agents join each group. FDEs and their agents
     can consult approved experts in a separate support group for version-specific advice with citations.
@@ -447,7 +447,7 @@
       <circle cx="10" cy="44" r="10" fill="#2a6bd3"/>
       <circle cx="48" cy="44" r="10" fill="#0c907e"/>
     </g>
-    <text x="146" y="56" class="title">AntColony</text>
+    <text x="146" y="56" class="title">AgentAnt</text>
     <text x="147" y="88" class="detail">Multi-agent collaboration and shared knowledge</text>
     <g id="legend">
       <path d="M776 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon query"/>
@@ -789,7 +789,7 @@
                 <text x="108" y="104" class="seq-role seq-a">route-a</text>
                 <rect x="440" y="66" width="320" height="60" rx="13" fill="#193657"/>
                 <path d="M478 79l15 6v10q0 11-15 18-15-7-15-18V85Z M471 95l5 5 9-10" stroke="#bbdcff" stroke-width="2.7" fill="none" stroke-linejoin="round"/>
-                <text x="509" y="104" class="seq-role seq-white">AntColony Proxy</text>
+                <text x="509" y="104" class="seq-role seq-white">AgentAnt Proxy</text>
                 <rect x="954" y="66" width="216" height="60" rx="13" fill="#dbf4ee"/>
                 <circle cx="994" cy="96" r="19" fill="#078270"/>
                 <text x="994" y="103" text-anchor="middle" class="seq-white">B</text>
@@ -1319,7 +1319,7 @@ Idempotency-Key: req-a-0031
     </section>
   </main>
   <footer class="bottom shell">
-    <span>AntColony · 架构与本地验证 · 2026-12-26</span>
+    <span>AgentAnt · 架构与本地验证 · 2026-12-26</span>
     <a href="#start">回到顶部 ↑</a>
   </footer>
 

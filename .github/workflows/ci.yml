@@ -1,4 +1,4 @@
-name: AntColony isolated checks
+name: AgentAnt isolated checks
 
 on:
   push:

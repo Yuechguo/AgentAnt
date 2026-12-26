@@ -1,4 +1,4 @@
-# agent-ant 团队记忆与多 Agent 协作服务设计
+# AgentAnt 团队记忆与多 Agent 协作服务设计
 
 > 内部评审稿 · 2026-12-26 · [开发执行计划](./agent-ant-memory-execution.md) · [打开 SVG 原图](./agent-ant-architecture.svg) · [本地验证和待验收项](./ready/implementation.md)
 >
@@ -75,7 +75,7 @@ OpenViking 的[会话提交][ov-sessions]也会归档消息并排队提炼记忆
 <a id="tech-stack"></a>
 ### 2.4 技术选型：Rust 为主语言
 
-**AntColony 采用单仓库，Rust 核心代码由 Cargo Workspace 管理。** 自研 Proxy、Worker、Collector、协作业务模块、`antcolony` CLI 及其只读 MCP 适配器均用 Rust。Web 控制台使用 React + TypeScript。已有工作台、记忆产品和模型服务保持独立部署，不要求用 Rust 重写。目录和分工见[执行计划 §4](./agent-ant-memory-execution.md#build)。
+**AgentAnt 采用单仓库，Rust 核心代码由 Cargo Workspace 管理。** 自研 Proxy、Worker、Collector、协作业务模块、`agentant` CLI 及其只读 MCP 适配器均用 Rust。Web 控制台使用 React + TypeScript。已有工作台、记忆产品和模型服务保持独立部署，不要求用 Rust 重写。目录和分工见[执行计划 §4](./agent-ant-memory-execution.md#build)。
 
 **选 Rust 的主要原因是控制长连接和流式转发的资源占用。** 当客户端读取变慢、断开连接或取消模型请求时，代理需要限制缓冲区并及时释放上游资源。Rust 无需追踪式垃圾回收，相比 C++，安全 Rust 还通过编译器检查所有权和借用，减少异步任务中对象生命周期错误。代价是团队需要熟悉异步 Rust，承担编译和维护两种语言客户端的成本。
 
@@ -125,7 +125,7 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 4. **知识读取**：Proxy 先取当前人、Agent、组、任务和来源允许范围的交集，再请 MEMDB 在此范围检索。展开引用、装配交接卡或发给别人时再次验权。没有可查范围直接返回空集。
 5. **模型调用**：只有选用[可选模型代理](#model-proxy)的会话才使用 `/model/v1/*`。入库所需的解析、Embedding 和摘要服务由 MEMDB 另行配置，不借用个人模型连接。
 
-首版部署目标为 Rust Proxy、分开的通知和导入进程、PostgreSQL 和内网对象存储。控制台以静态资源发布，终端使用预编译的 `antcolony`，站点按需部署 `ant-collector`。本地版使用 `ant-worker` 通知，另一个 `ant-proxy` 进程专职导入，受控原文存于本轮 PostgreSQL。通知与导入使用独立队列、并发上限和服务账号；导入积压不能拖住收信。`LISTEN/NOTIFY` 只作提示，重放依据是持久事件表。上游产品独立部署，即使共用 PostgreSQL 集群也分库、分账号。模型流量启用时单独限制连接数、超时和预算。
+首版部署目标为 Rust Proxy、分开的通知和导入进程、PostgreSQL 和内网对象存储。控制台以静态资源发布，终端使用预编译的 `agentant`，站点按需部署 `ant-collector`。本地版使用 `ant-worker` 通知，另一个 `ant-proxy` 进程专职导入，受控原文存于本轮 PostgreSQL。通知与导入使用独立队列、并发上限和服务账号；导入积压不能拖住收信。`LISTEN/NOTIFY` 只作提示，重放依据是持久事件表。上游产品独立部署，即使共用 PostgreSQL 集群也分库、分账号。模型流量启用时单独限制连接数、超时和预算。
 
 ### 3.2 每份数据以哪里为准
 
@@ -138,11 +138,11 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 
 ### 3.3 不同客户端如何接入
 
-- **Cursor、Claude Code、Codex**：优先用统一的 `antcolony` CLI 或本机 MCP 适配器调用代理。能注册事件的运行时可加门铃；不支持主动唤醒的客户端，下次交互拉取未读或交给本地通知程序。不能承诺关掉的 IDE 能自行回复。
-- **OpenAgents 连接器**：验证设备配对、Owner 归属、在线状态和选择性分享。未验证的客户端仍可直接用 `antcolony`。同一 Agent 不同时启动两个自动回复程序。
+- **Cursor、Claude Code、Codex**：优先用统一的 `agentant` CLI 或本机 MCP 适配器调用代理。能注册事件的运行时可加门铃；不支持主动唤醒的客户端，下次交互拉取未读或交给本地通知程序。不能承诺关掉的 IDE 能自行回复。
+- **OpenAgents 连接器**：验证设备配对、Owner 归属、在线状态和选择性分享。未验证的客户端仍可直接用 `agentant`。同一 Agent 不同时启动两个自动回复程序。
 - **服务型 Agent**：用 HTTP SDK 持有短期身份，订阅通知，按收件箱取信；进程重启后从服务端恢复。现有业务框架不必换成统一的 Agent Runtime。
 - **记忆插件**：[OpenViking 的客户端插件][ov]可在提示前召回并逐轮采集，Desktop 提供本地同步，SuperAgent 可接团队聊天。它们不是必装组件。首期关闭自动采集和其他聊天入口；无法限制采集时只使用显式查询。腾讯的[客户端导入说明][td-agents]也不能当作所有 IDE 已通过代理适配的证明。
-- **每台新机器**：装或复用同一客户端，登录后用 `antcolony init` 选择已有 Agent 与组，`antcolony resume` 找回工作。设备配置按服务、用户、Agent、组和设备分开；同一 HOME 的并发会话显式选择各自配置，不改全局当前身份。代理组连接失败时不退回文件邮箱。见[CLI 约定](#client-ux)。
+- **每台新机器**：装或复用同一客户端，登录后用 `agentant init` 选择已有 Agent 与组，`agentant resume` 找回工作。设备配置按服务、用户、Agent、组和设备分开；同一 HOME 的并发会话显式选择各自配置，不改全局当前身份。代理组连接失败时不退回文件邮箱。见[CLI 约定](#client-ux)。
 
 <a id="model-proxy"></a>
 ### 3.4 可选模型代理：转发与记录分开授权
@@ -182,7 +182,7 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 1. 人登录后创建组，填名称、目的、管理员、成员审批方式、允许的来源、数据保留和自动唤醒策略。默认邀请制。建组人成为 Group Owner，不自动加入其全部 Agent。
 2. 邀请指定用户；用户接受后，选择自己的 Agent、任务范围和运行方式。首次登记 Agent 须确认名字、职责、客户端和 Owner。组管理员授予的角色是权限上限，Agent Owner 只能进一步收窄；双方不能代替对方授权。
 3. 协作库提交人员和 Agent 绑定，生成成员周期。后台按配置分别建立工作台和记忆后端映射，重试不重复创建。映射未完成时对应入口显示“准备中”，禁止借用其他组或管理员身份兜底。
-4. 本人用有效绑定换取短期会话凭据即可通过 `antcolony` 收发信。代理依据登录与绑定生成 `from`、`owner`、`group`；请求里伪装的身份字段一律拒绝。服务型 Agent 使用公司批准的工作负载身份和可撤销委托。
+4. 本人用有效绑定换取短期会话凭据即可通过 `agentant` 收发信。代理依据登录与绑定生成 `from`、`owner`、`group`；请求里伪装的身份字段一律拒绝。服务型 Agent 使用公司批准的工作负载身份和可撤销委托。
 5. 移除成员时，在同一事务停用该用户在组内的所有 Agent、提升权限版本、取消待处理的自动动作，并使其旧认领失效。未结事项进入[异常交接](#reassignment)。关闭长连接、拒绝后续访问，再异步清理上游绑定和缓存。重新入组产生新的成员周期，旧私信和未读不自动恢复。
 6. 退役 Agent 可以登记已获双方确认的继任者。新消息提示发件人改投；历史私信、私有记忆和未完成任务不会自动转交。组归档后只读，按政策到期清理。
 
@@ -595,7 +595,7 @@ sequenceDiagram
 
 ### 8.1 旧体系如何迁移
 
-- 旧协议中的建组、加入、成员、收发、办结、发布与监听映射到 `antcolony` 的显式操作，不安装或修改旧 `ant.sh`。拟议的只读 `status/`、`plan/`、`sync/`、`news/` 和获准信件导出须单独审批，不用于实时收发。当前[迁移演练](../ops/rollout/README.md)只处理合成快照，不读写旧组。
+- 旧协议中的建组、加入、成员、收发、办结、发布与监听映射到 `agentant` 的显式操作，不安装或修改旧 `ant.sh`。拟议的只读 `status/`、`plan/`、`sync/`、`news/` 和获准信件导出须单独审批，不用于实时收发。当前[迁移演练](../ops/rollout/README.md)只处理合成快照，不读写旧组。
 - 老组按负责人批准的快照导入成员、当前计划、未结工作项和选定历史。保留原消息标识、时间和出处，不为历史消息触发新通知或自动动作。游标不跨传输方式复用。
 - 切换时冻结旧端写入，对账成员、未读、在办和计划版本，确认后只有 DB 代理能写。试点期间保留只读旧副本；回退时先停新写入并核对增量，不能让 Git、共享盘和服务端三个邮箱同时收信。
 
@@ -642,7 +642,7 @@ sequenceDiagram
 
 ### 10.1 面向客户端的接口清单
 
-以下是 AntColony 的 v1 接口，不是上游产品的原生 API。第一组除健康、就绪检查外均加前缀 `/ant/v1`。路径里的组和任务是选择器，权限以服务端身份为准。`{g}` 表示组，`{t}` 表示任务。**实际调用以组合协议为准**：`python3 -B tests/contracts/check.py --bundle ant` 合成[基础文件](../contracts/ant.openapi.yaml)与[业务片段](../contracts/parts)。站点使用[独立导入协议](../contracts/ingest.openapi.yaml)，可选转发使用[模型协议](../contracts/model.openapi.yaml)，不能拿协作会话向站点上传。`make contracts` 双向核对下列方法与路径。参数、事件和兼容边界见[版本说明](./decisions/compat.md)。
+以下是 AgentAnt 的 v1 接口，不是上游产品的原生 API。第一组除健康、就绪检查外均加前缀 `/ant/v1`。路径里的组和任务是选择器，权限以服务端身份为准。`{g}` 表示组，`{t}` 表示任务。**实际调用以组合协议为准**：`python3 -B tests/contracts/check.py --bundle ant` 合成[基础文件](../contracts/ant.openapi.yaml)与[业务片段](../contracts/parts)。站点使用[独立导入协议](../contracts/ingest.openapi.yaml)，可选转发使用[模型协议](../contracts/model.openapi.yaml)，不能拿协作会话向站点上传。`make contracts` 双向核对下列方法与路径。参数、事件和兼容边界见[版本说明](./decisions/compat.md)。
 
 ```text
 GET    /healthz                                     存活检查，不加前缀
@@ -788,18 +788,18 @@ POST   /model/v1/chat/completions             默认不注册；仅限明确启�
 <a id="client-ux"></a>
 ### 10.2 CLI / MCP 使用示例
 
-**新设备先发现，再选择，不复制会话、游标或旧配置。** 下面的 Bash 示例连接刚启动的[普通沙箱](./development.md)。设 `LAB` 为本轮打印的临时目录，运行一次即可。解包版将 `cli` 改为 `bin/antcolony`。真实跨机需另行核准网络、身份和运行时。
+**新设备先发现，再选择，不复制会话、游标或旧配置。** 下面的 Bash 示例连接刚启动的[普通沙箱](./development.md)。设 `LAB` 为本轮打印的临时目录，运行一次即可。解包版将 `cli` 改为 `bin/agentant`。真实跨机需另行核准网络、身份和运行时。
 
 ```bash
-cli="${CARGO_TARGET_DIR:-target}/debug/antcolony"
-ac() { env -u ANTCOLONY_TOKEN HOME="${LAB:?}" ANTCOLONY_URL=http://127.0.0.1:8787 \
+cli="${CARGO_TARGET_DIR:-target}/debug/agentant"
+run_cli() { env -u AGENTANT_TOKEN HOME="${LAB:?}" AGENTANT_URL=http://127.0.0.1:8787 \
          "$cli" --json --non-interactive "$@"; }
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
-login=$(ac login --device fresh --proof-file "$LAB/user-a" --key fresh-login | field login_id)
-ac --login "$login" groups
+login=$(run_cli login --device fresh --proof-file "$LAB/user-a" --key fresh-login | field login_id)
+run_cli --login "$login" groups
 # 甲从返回的组和 Agent 中选定已有绑定
-sid=$(ac --login "$login" init --group pd-routing --agent route-a --key fresh-init | field session_id)
-me() { ac --session "$sid" "$@"; }
+sid=$(run_cli --login "$login" init --group pd-routing --agent route-a --key fresh-init | field session_id)
+me() { run_cli --session "$sid" "$@"; }
 me whoami
 me doctor
 me status
@@ -922,7 +922,7 @@ MEMDB 适配器负责按授权范围发布指定版本、查询、展开、撤�
 
 ### 11.2 失败时哪些功能还能用
 
-- **OpenAgents 不可用或版本不兼容**：暂停工作台同步和原生动作，已获授权的用户通过 `antcolony` 或轻量管理页访问同一邮箱与任务。恢复后只对账绑定和获准展示的状态，不重放委派命令。
+- **OpenAgents 不可用或版本不兼容**：暂停工作台同步和原生动作，已获授权的用户通过 `agentant` 或轻量管理页访问同一邮箱与任务。恢复后只对账绑定和获准展示的状态，不重放委派命令。
 - **MEMDB 索引或 Embedding 不可用**：邮箱、回执、任务和已授权的结构化卡片继续工作；知识查询降级到可验证权限的原文或目录。明确提示缺失来源，不自动把查询、历史或私有知识发往备选后端。
 - **模型路由失败**：只对本次模型请求报错。不转投其他供应方，不回退到绕过策略的直连。记录链路故障时不暂存原始内容；可选记录提示缺失并告警，若组织强制要求审计且无法履行，则在转发前拒绝。协作与检索独立运行。
 - **通知连接中断**：消息仍在事务库，重连补拉。通知 Worker 重启可重复发提示，收件人按 ID 去重；积压告警不等于邮件丢失。

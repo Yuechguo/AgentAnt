@@ -37,7 +37,7 @@ class Experts(LabCase):
     def setUp(self):
         self.lab = self.enterContext(disposable())
         self.sql = self.lab.sql
-        _, self.port = self.lab.proxy(ANTCOLONY_FDE_LAB="1")
+        _, self.port = self.lab.proxy(AGENTANT_FDE_LAB="1")
         self.marker = "internal-" + secrets.token_hex(16)
         for actor in (ADMIN, EXPERT, D, E, SOURCE):
             proof, owner, device = "proof-" + actor, "owner-" + actor, "device-" + actor
@@ -197,7 +197,7 @@ class Experts(LabCase):
 
     def test_scoped_quota_idempotency_and_cross_proxy_race(self):
         _, exposure = self.enable(quota=1)
-        _, second = self.lab.proxy(ANTCOLONY_FDE_LAB="1")
+        _, second = self.lab.proxy(AGENTANT_FDE_LAB="1")
         question = self.question(exposure)
         self.sql("""
             CREATE FUNCTION reject_question_audit() RETURNS trigger LANGUAGE plpgsql AS

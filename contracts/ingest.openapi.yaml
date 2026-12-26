@@ -3,7 +3,7 @@ info:
   title: MEMDB internal ingest (isolated site listener)
   version: 0.1.0
   description: |
-    Only mounted by the isolated ANTCOLONY_INGEST_ONLY process on loopback.
+    Only mounted by the isolated AGENTANT_INGEST_ONLY process on loopback.
     A site token is scoped to a registered workspace, group and source alias.
     The collaboration proxy never mounts these routes. Production mTLS remains gated.
 

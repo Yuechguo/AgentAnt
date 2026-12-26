@@ -77,7 +77,7 @@ def execute(args, seconds, action):
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         # Always migrate into this run's private PGDATA. The fast unittest
         # template may live on a different filesystem from the lab socket.
-        os.environ.pop("ANTCOLONY_TEST_TEMPLATE", None)
+        os.environ.pop("AGENTANT_TEST_TEMPLATE", None)
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
             signal.signal(sig, failover.interrupted)
         signal.alarm(seconds)
@@ -122,7 +122,7 @@ def check_server(lab):
            AND current_setting('port') = '5432' AND current_setting('data_directory') = '{data}'
            AND current_setting('unix_socket_directories') = '{lab.root}'
            AND current_setting('fsync') = 'on' AND current_setting('full_page_writes') = 'on'
-           AND current_database() = 'antcolony_lab' AND current_user = 'lab_admin'
+           AND current_database() = 'agentant_lab' AND current_user = 'lab_admin'
     """) == "t", "not a private, durable lab PG16 instance")
 
 

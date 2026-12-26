@@ -25,11 +25,11 @@ class Clients(unittest.TestCase):
         self.doc = spec("ant")
 
     def cli(self, actor, *args, status=0, schema=None):
-        env = {**self.lab.env, "ANTCOLONY_URL": self.origin}
+        env = {**self.lab.env, "AGENTANT_URL": self.origin}
         if actor:
-            env["ANTCOLONY_TOKEN"] = self.lab.tokens[actor]
+            env["AGENTANT_TOKEN"] = self.lab.tokens[actor]
         out = subprocess.run(
-            [BIN / "antcolony", "--json", "--non-interactive", *args],
+            [BIN / "agentant", "--json", "--non-interactive", *args],
             cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12,
         )
         self.assertFalse(any(t in out.stdout + out.stderr for t in self.lab.tokens.values()))
@@ -121,8 +121,8 @@ class Clients(unittest.TestCase):
         _, other = self.lab.proxy()
         subprocess.run(
             ["pnpm", "--dir", "apps/console", "exec", "vitest", "run", "--config", "../../tests/lab/live.mjs"],
-            env={**self.lab.env, "ANTCOLONY_LAB_ORIGIN": f"http://127.0.0.1:{other}",
-                 "ANTCOLONY_LAB_TOKEN": self.lab.tokens["cache-b"]},
+            env={**self.lab.env, "AGENTANT_LAB_ORIGIN": f"http://127.0.0.1:{other}",
+                 "AGENTANT_LAB_TOKEN": self.lab.tokens["cache-b"]},
             cwd=ROOT, check=True, timeout=60,
         )
         page = self.cli("second-device", "inbox", group, schema="Inbox")
@@ -156,13 +156,13 @@ class Launcher(unittest.TestCase):
     def launch(self, *, ingest=False, mode=None, check=None):
         packaged = self.bundle is not None
         entry = self.bundle / "run_lab.py" if packaged else ROOT / "tests/lab/sandbox.py"
-        program = (self.bundle / "bin" if packaged else BIN) / "antcolony"
+        program = (self.bundle / "bin" if packaged else BIN) / "agentant"
         options = ["--knowledge"] if packaged and ingest else [mode] if mode else []
         proc = subprocess.Popen(
             [sys.executable, "-I", "-B", entry, *options], cwd=self.bundle or ROOT,
-            env={**os.environ, "ANTCOLONY_LAB_PORT": "0", "ANTCOLONY_DATABASE_URL": "unused",
-                 "ANTCOLONY_LAB_INGEST": "1" if ingest and not packaged else "0",
-                 "ANTCOLONY_LAB_INGEST_PORT": "0"},
+            env={**os.environ, "AGENTANT_LAB_PORT": "0", "AGENTANT_DATABASE_URL": "unused",
+                 "AGENTANT_LAB_INGEST": "1" if ingest and not packaged else "0",
+                 "AGENTANT_LAB_INGEST_PORT": "0"},
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         )
         self.addCleanup(stop_process, proc)
@@ -215,12 +215,14 @@ class Launcher(unittest.TestCase):
             conn.request("GET", "/console/")
             with conn.getresponse() as res:
                 self.assertEqual(res.status, 200)
-                self.assertIn(b"/console/assets/", res.read())
+                html = res.read()
+                self.assertIn(b"<title>AgentAnt", html)
+                self.assertIn(b"/console/assets/", html)
         finally:
             conn.close()
         result = subprocess.run(
             [program, "groups"], capture_output=True, timeout=10, check=True,
-            env={"ANTCOLONY_URL": origin, "ANTCOLONY_TOKEN": (root / "route-a").read_text()},
+            env={"AGENTANT_URL": origin, "AGENTANT_TOKEN": (root / "route-a").read_text()},
         )
         self.assertEqual(json.loads(result.stdout)["groups"][0]["agent_id"], "route-a")
         if check:

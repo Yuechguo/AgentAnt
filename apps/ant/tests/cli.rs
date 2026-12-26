@@ -1,11 +1,11 @@
 use std::process::Command;
 
 fn cli(args: &str) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_antcolony"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agentant"));
     cmd.args(args.split_whitespace())
         .env_remove("HOME")
-        .env_remove("ANTCOLONY_TOKEN")
-        .env_remove("ANTCOLONY_URL");
+        .env_remove("AGENTANT_TOKEN")
+        .env_remove("AGENTANT_URL");
     cmd
 }
 
@@ -49,7 +49,7 @@ fn rejects_misdirected_messages_without_echoing_the_body() {
     ] {
         let out = cli(args)
             .args(["--body", "private-text", "--key", "k"])
-            .env("ANTCOLONY_TOKEN", "synthetic-secret")
+            .env("AGENTANT_TOKEN", "synthetic-secret")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{args}");
@@ -89,8 +89,8 @@ fn noninteractive_auth_failure_precedes_network_access() {
 #[test]
 fn rejects_unsafe_origins_without_printing_credentials() {
     let output = cli("groups")
-        .env("ANTCOLONY_URL", "http://private:passphrase@example.org")
-        .env("ANTCOLONY_TOKEN", "synthetic-secret")
+        .env("AGENTANT_URL", "http://private:passphrase@example.org")
+        .env("AGENTANT_TOKEN", "synthetic-secret")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
@@ -110,7 +110,7 @@ fn refuses_plaintext_login_and_mixed_credential_sources() {
         "--server http://127.0.0.1 groups",
     ] {
         let output = cli(args)
-            .env("ANTCOLONY_TOKEN", "private-value")
+            .env("AGENTANT_TOKEN", "private-value")
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));

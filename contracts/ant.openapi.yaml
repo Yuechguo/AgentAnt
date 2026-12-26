@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: AntColony collaboration API (isolated draft)
+  title: AgentAnt collaboration API (isolated draft)
   version: 0.1.0
   description: |
     Synthetic identities and data only. Identifiers select targets, not permissions.

@@ -1,4 +1,4 @@
-//! Client for the isolated AntColony v1 prototype. No implicit write retries.
+//! Client for the isolated AgentAnt v1 prototype. No implicit write retries.
 
 mod connector;
 mod events;
@@ -83,8 +83,8 @@ pub struct Client {
 
 impl Client {
     pub fn from_env() -> Result<Self> {
-        let url = env::var_os("ANTCOLONY_URL").unwrap_or_else(|| DEFAULT_URL.into());
-        let token = env::var_os("ANTCOLONY_TOKEN")
+        let url = env::var_os("AGENTANT_URL").unwrap_or_else(|| DEFAULT_URL.into());
+        let token = env::var_os("AGENTANT_TOKEN")
             .map(|t| t.into_string().map_err(|_| Error::Authentication))
             .transpose()?;
         Self::new(url.to_str().unwrap_or_default(), token.as_deref())

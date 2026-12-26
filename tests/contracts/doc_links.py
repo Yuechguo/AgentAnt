@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
-OVERVIEW = DOCS / "antcolony-overview.html"
+OVERVIEW = DOCS / "agentant-overview.html"
 ARCHITECTURE = DOCS / "agent-ant-architecture.svg"
 
 

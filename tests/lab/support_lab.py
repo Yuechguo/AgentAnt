@@ -62,7 +62,7 @@ def prepare(lab, port):
         result = subprocess.run(
             [BIN / "ant-collector", phase, "--source", SOURCE, "--root", root, "--revision", revision],
             stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=True,
-            env={**lab.env, "ANTCOLONY_INGEST_URL": f"http://127.0.0.1:{ingest}", "ANTCOLONY_SITE_TOKEN": site},
+            env={**lab.env, "AGENTANT_INGEST_URL": f"http://127.0.0.1:{ingest}", "AGENTANT_SITE_TOKEN": site},
         )
         return json.loads(result.stdout)
 

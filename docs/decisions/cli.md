@@ -1,22 +1,22 @@
 # D32 / D10 / D15 / D20 / E06 · 从新设备恢复到交接
 
-仅限 Linux 本机合成沙箱。二进制仍叫 `antcolony`。各终端设置回环 Proxy 的 `URL`、独立的 `0700` 目录 `PRIVATE_HOME`、各自的合成登录证明文件 `PROOF_FILE`。下面为甲，乙丙分别改用自己的设备、证明和 Agent。`--json --non-interactive` 是默认行为。不要把令牌、证明内容、私信或检索词放入参数；文本和 JSON 用 `--input -` 从管道读，或给本人 `0600` 普通单链接文件。拒绝终端等待、路径中的链接、非 UTF-8、NUL 和超过 256 KiB 的输入。消息正文最多 65536 字节，检索词最多 256 字节。`--key` 是预先选定的非秘密操作编号，业务重试必须保留原键、原目标、原条件和原内容。
+仅限 Linux 本机合成沙箱。AgentAnt 的命令名为 `agentant`。各终端设置回环 Proxy 的 `URL`、独立的 `0700` 目录 `PRIVATE_HOME`、各自的合成登录证明文件 `PROOF_FILE`。下面为甲，乙丙分别改用自己的设备、证明和 Agent。`--json --non-interactive` 是默认行为。不要把令牌、证明内容、私信或检索词放入参数；文本和 JSON 用 `--input -` 从管道读，或给本人 `0600` 普通单链接文件。拒绝终端等待、路径中的链接、非 UTF-8、NUL 和超过 256 KiB 的输入。消息正文最多 65536 字节，检索词最多 256 字节。`--key` 是预先选定的非秘密操作编号，业务重试必须保留原键、原目标、原条件和原内容。
 
 ```bash
-cli="${CARGO_TARGET_DIR:-target}/debug/antcolony"
-ac() { env -u ANTCOLONY_TOKEN ANTCOLONY_URL="$URL" HOME="$PRIVATE_HOME" "$cli" --json --non-interactive "$@"; }
+cli="${CARGO_TARGET_DIR:-target}/debug/agentant"
+run_cli() { env -u AGENTANT_TOKEN AGENTANT_URL="$URL" HOME="$PRIVATE_HOME" "$cli" --json --non-interactive "$@"; }
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 g=pd-routing
 device=desk-a
 agent=route-a
-login=$(ac login --device "$device" --proof-file "$PROOF_FILE" --key "login-$device" | field login_id)
-own() { ac --login "$login" "$@"; }
+login=$(run_cli login --device "$device" --proof-file "$PROOF_FILE" --key "login-$device" | field login_id)
+own() { run_cli --login "$login" "$@"; }
 own groups
 own agents
 own invitations
 # 空组先按下节建组、入组。已有绑定才执行 init。
 sid=$(own init --agent "$agent" --group "$g" --key "init-$device" | field session_id)
-me() { ac --session "$sid" "$@"; }
+me() { run_cli --session "$sid" "$@"; }
 human() { me --confirm-owner "$login" "$@"; }
 me whoami
 me doctor
@@ -24,7 +24,7 @@ me status
 me resume
 ```
 
-`login_id`、`session_id` 是非秘密选择器，不是 Bearer。`human` **只在本人检查将要提交的内容并明确决定后**调用。`--confirm-owner LOGIN_ID` 要求本机已登录、且登录与所选会话成对，不允许从旧 `ANTCOLONY_TOKEN` 推断 Owner。服务端独立验证权限、代次和不同复核人。登录前准备和新组邀请见 [D05](./cli-identity.md)。新设备、不同设备与不同业务动作各用独立键。
+`login_id`、`session_id` 是非秘密选择器，不是 Bearer。`human` **只在本人检查将要提交的内容并明确决定后**调用。`--confirm-owner LOGIN_ID` 要求本机已登录、且登录与所选会话成对，不允许从旧 `AGENTANT_TOKEN` 推断 Owner。服务端独立验证权限、代次和不同复核人。登录前准备和新组邀请见 [D05](./cli-identity.md)。新设备、不同设备与不同业务动作各用独立键。
 
 `init` 不注册、不入组、不代签；复用唯一有效且成员周期一致的本地会话，没有才签发。多个登录先加 `--login` 或 `--workspace / --owner / --device`，多个会话加 `--session`。不记全局当前身份。`whoami` 在尚未签发时报告登录及下一步；`doctor` 查版本、当前绑定和 SSE 握手，不表示已收到信。共享 HOME 只验证配置隔离，不能防止同一系统账号下的其他进程读文件。
 
@@ -204,7 +204,7 @@ me resolve action delivery_receipt "deliveries/$delivery/receipts" --key receive
 
 - [个人记忆及审查](./library.md)：`human memory list|get|save|edit|forget`，更正、忘记需 `--if-match N`；`human library draft|reviews|candidate|review`，`me library diff ASSET_UUID FROM TO`。候选核对 `review_digest`，不能用主文件 `digest` 代替。
 - `"$cli" local-memory find|preview --export "$EXPORT" --input -` 只读一个私人合成导出，不接受身份选择器，也不初始化网络客户端。核对目标、正文和摘要后，才用 `human memory import --export "$EXPORT" --input - --digest "$REVIEWED"`。与普通写入不同，导入键按来源版本自动固定，不能另传 `--key`。回执附私有回读结果，无法核实时退出 6。
-- `me skill list [--task TASK]`；`human skill bind --input - --key K` 的 `action` 为 `bind / unbind / lock / unlock`。`human skill install --input - --key K` 只接受 `{"task_id":"t-42","asset":{"source_id":"library","asset_id":"<UUID>","version":"1"},"digest":"<主文件 SHA-256>"}`。重查本 Agent 任务锁，核对版本、摘要和所有文件。只接受非执行纯文本 `SKILL.md`（≤16 KiB）和至多 8 份单层安全名 `.txt`（各 ≤4 KiB），拒绝重复名、路径、脚本和摘要不符。每次下载另建 `$HOME/.antcolony/<installation_id>` 私有目录，文件 `0600`；不覆盖、不扫描、不自动加载执行。授权变更不能追回已离线复制的字节；再次使用前在线复查。
+- `me skill list [--task TASK]`；`human skill bind --input - --key K` 的 `action` 为 `bind / unbind / lock / unlock`。`human skill install --input - --key K` 只接受 `{"task_id":"t-42","asset":{"source_id":"library","asset_id":"<UUID>","version":"1"},"digest":"<主文件 SHA-256>"}`。重查本 Agent 任务锁，核对版本、摘要和所有文件。只接受非执行纯文本 `SKILL.md`（≤16 KiB）和至多 8 份单层安全名 `.txt`（各 ≤4 KiB），拒绝重复名、路径、脚本和摘要不符。每次下载另建 `$HOME/.agentant/<installation_id>` 私有目录，文件 `0600`；不覆盖、不扫描、不自动加载执行。授权变更不能追回已离线复制的字节；再次使用前在线复查。
 - [独立支持组](./experts.md)：`me expert list|questions|ask|cases`；`human expert policy|policies|revoke-policy|expose|close|answer`；内网来源本人 `human expert publish-triage|withdraw-triage`。`me consult create|get|opinion|critique`、`human consult decide` 只表示普通会诊，不宣称隔离盲审。
 - [模型控制](./models.md)：`human model get|configure|traces|trace|delete-trace`，只面向当前会话，不能指定后端或上游凭据。另行批准后才可手动用 `me processing lease DELIVERY --key K`、`me processing question DELIVERY --input -`（仅 `operation_id / lease_epoch`）、`me processing submit DELIVERY --key K --input -`，以及 `human processing stop --key K`。门铃和 MCP 不调用这些操作，也不代答。
 

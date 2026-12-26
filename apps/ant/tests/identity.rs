@@ -47,12 +47,12 @@ impl Fixture {
     }
 
     fn run(&self, args: &str, exit: i32) -> Value {
-        let out = Command::new(env!("CARGO_BIN_EXE_antcolony"))
+        let out = Command::new(env!("CARGO_BIN_EXE_agentant"))
             .current_dir(&self.home)
-            .env_remove("ANTCOLONY_TOKEN")
+            .env_remove("AGENTANT_TOKEN")
             .env("HOME", &self.home)
             .env(
-                "ANTCOLONY_URL",
+                "AGENTANT_URL",
                 format!("http://{}", self.server.local_addr().unwrap()),
             )
             .args(args.split_whitespace())
@@ -112,7 +112,7 @@ impl Fixture {
     }
 
     fn data(&self) -> PathBuf {
-        let dir = self.home.join(".antcolony");
+        let dir = self.home.join(".agentant");
         assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
         let mut data = None;
         for entry in fs::read_dir(dir).unwrap() {
@@ -281,7 +281,7 @@ fn unsafe_proof_and_store_paths_are_rejected_before_exchange() {
     fs::remove_file(&link).unwrap();
     f.run("login --proof-file sub/../proof --device desk", 2);
     f.run("login --proof-file proof --device ../desk", 2);
-    let dir = f.home.join(".antcolony");
+    let dir = f.home.join(".agentant");
     symlink(&f.home, &dir).unwrap();
     f.run(LOGIN, 2);
     fs::remove_file(&dir).unwrap();

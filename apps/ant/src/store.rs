@@ -162,7 +162,7 @@ impl Store {
         if m.uid() != uid || m.mode() & 0o022 != 0 {
             return Err(UNSAFE.into());
         }
-        let dir = home.join(".antcolony");
+        let dir = home.join(".agentant");
         if create_dir
             && let Err(e) = DirBuilder::new().mode(0o700).create(&dir)
             && e.kind() != io::ErrorKind::AlreadyExists

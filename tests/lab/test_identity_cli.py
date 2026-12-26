@@ -12,8 +12,8 @@ class IdentityCli(unittest.TestCase):
     def setUp(self):
         self.lab = self.enterContext(disposable())
         _, port = self.lab.proxy()
-        self.env = {**self.lab.env, "ANTCOLONY_URL": f"http://127.0.0.1:{port}"}
-        self.store = self.lab.root / ".antcolony"
+        self.env = {**self.lab.env, "AGENTANT_URL": f"http://127.0.0.1:{port}"}
+        self.store = self.lab.root / ".agentant"
         for person in ("user-a", "user-b", "user-c"):
             proof = self.lab.root / person
             proof.touch(mode=0o600)
@@ -40,10 +40,10 @@ class IdentityCli(unittest.TestCase):
             flags.extend(["--device", device])
         env = dict(self.env)
         if legacy:
-            env["ANTCOLONY_TOKEN"] = self.lab.tokens[legacy]
+            env["AGENTANT_TOKEN"] = self.lab.tokens[legacy]
         secrets = self.credentials()
         out = subprocess.run(
-            [BIN / "antcolony", *flags, *args], env=env, cwd=ROOT, stdin=subprocess.DEVNULL,
+            [BIN / "agentant", *flags, *args], env=env, cwd=ROOT, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=20,
         )
         # Check both sides of a grant/revocation before reporting any diagnostic.

@@ -20,7 +20,7 @@ use uuid::Uuid;
 const DATASET: &str = "triage-fde";
 
 fn enabled() -> Result<()> {
-    if std::env::var("ANTCOLONY_FDE_LAB").as_deref() != Ok("1") {
+    if std::env::var("AGENTANT_FDE_LAB").as_deref() != Ok("1") {
         return Err(Error::Forbidden);
     }
     Ok(())

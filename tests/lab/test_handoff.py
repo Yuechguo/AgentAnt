@@ -37,12 +37,12 @@ class Handoff(LabCase):
         self.home.mkdir(mode=0o700)
 
     def cli(self, *args, actor=B, data=None, expect=0):
-        env = {**self.lab.env, "ANTCOLONY_URL": f"http://127.0.0.1:{self.second}"}
+        env = {**self.lab.env, "AGENTANT_URL": f"http://127.0.0.1:{self.second}"}
         if actor:
-            env["ANTCOLONY_TOKEN"] = self.lab.tokens[actor]
+            env["AGENTANT_TOKEN"] = self.lab.tokens[actor]
         else:
             env["HOME"] = str(self.home)
-        result = subprocess.run([BIN / "antcolony", "--json", "--non-interactive", *args],
+        result = subprocess.run([BIN / "agentant", "--json", "--non-interactive", *args],
                                 env=env, input=data or "", text=True, capture_output=True, timeout=25)
         self.assertFalse(any(t in result.stdout + result.stderr for t in self.lab.tokens.values()))
         self.assertEqual(result.returncode, expect, (args[0], self.run_id))
@@ -50,8 +50,8 @@ class Handoff(LabCase):
 
     def console(self, operation, **fields):
         result = subprocess.run(["node", "apps/console/tests/interop.ts"], cwd=ROOT,
-                                env={**self.lab.env, "ANTCOLONY_LAB_ORIGIN": f"http://127.0.0.1:{self.port}",
-                                     "ANTCOLONY_LAB_TOKEN": self.lab.tokens[A]},
+                                env={**self.lab.env, "AGENTANT_LAB_ORIGIN": f"http://127.0.0.1:{self.port}",
+                                     "AGENTANT_LAB_TOKEN": self.lab.tokens[A]},
                                 input=json.dumps({"operation": operation, **fields}), text=True,
                                 capture_output=True, timeout=25)
         self.assertFalse(any(t in result.stdout + result.stderr for t in self.lab.tokens.values()))

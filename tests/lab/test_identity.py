@@ -61,7 +61,7 @@ class Identity(LabCase):
         # Owner and reader are passed through a private pipe, never as arguments.
         result = subprocess.run(
             [BIN / "examples/lab_view"], input=json.dumps([self.lab.tokens["a"], self.lab.tokens["reader"]]),
-            env={**self.lab.env, "ANTCOLONY_LAB_SOCKET": str(self.lab.root)},
+            env={**self.lab.env, "AGENTANT_LAB_SOCKET": str(self.lab.root)},
             text=True, capture_output=True, timeout=15,
         )
         self.assertFalse(any(t in result.stdout + result.stderr for t in self.lab.tokens.values()))

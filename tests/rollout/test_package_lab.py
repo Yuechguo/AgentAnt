@@ -39,13 +39,15 @@ class Package(unittest.TestCase):
         with patch("ops.package_lab.platform.machine", return_value="x86_64"):
             output, sha = package(self.root, self.release)
             self.assertEqual((output, sha), package(self.root, self.release))
+        self.assertEqual(output.name, f"agentant-lab-0.1.0-linux-x86_64-{sha[:16]}.tar.gz")
         self.assertEqual(sha, hashlib.sha256(output.read_bytes()).hexdigest())
         with tarfile.open(output) as archive:
-            manifest = json.load(archive.extractfile("antcolony-lab/lab-manifest.json"))
+            manifest = json.load(archive.extractfile("agentant-lab/lab-manifest.json"))
             self.assertTrue(manifest["synthetic_only"])
+            self.assertTrue(manifest["files"]["bin/agentant"]["executable"])
             self.assertEqual(len(archive.getnames()), len(manifest["files"]) + 1)
             for item in archive:
-                self.assertTrue(item.isfile() and item.name.startswith("antcolony-lab/"))
+                self.assertTrue(item.isfile() and item.name.startswith("agentant-lab/"))
                 self.assertEqual((item.mtime, item.uname, item.gname), (0, "", ""))
                 self.assertNotIn(b"synthetic-private", archive.extractfile(item).read())
 

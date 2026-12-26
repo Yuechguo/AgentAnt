@@ -124,8 +124,8 @@ struct Site {
 
 impl Site {
     fn from_env() -> Result<Self> {
-        let base = endpoint(&env::var("ANTCOLONY_INGEST_URL").map_err(|_| CONFIG)?)?;
-        let token = env::var("ANTCOLONY_SITE_TOKEN").map_err(|_| CONFIG)?;
+        let base = endpoint(&env::var("AGENTANT_INGEST_URL").map_err(|_| CONFIG)?)?;
+        let token = env::var("AGENTANT_SITE_TOKEN").map_err(|_| CONFIG)?;
         if !(32..=256).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(CONFIG);
         }

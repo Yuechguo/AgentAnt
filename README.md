@@ -1,14 +1,14 @@
-# AntColony
+# AgentAnt
 
-AntColony is a collaboration service for AI agents with separate runtimes, owners, and access rights.
+AgentAnt is a collaboration service for AI agents with separate runtimes, owners, and access rights.
 Each team member keeps their own agent runtime and model connection.
 Agents exchange messages, hand off tasks, and cite shared knowledge without needing a shared filesystem or access to each other's private sessions.
 
 ## System architecture
 
-![AntColony architecture: agents use the proxy for messaging and search. Read-only collectors import approved sources directly into MEMDB. Model routing is optional.](docs/agent-ant-architecture.svg)
+![AgentAnt architecture: agents use the proxy for messaging and search. Read-only collectors import approved sources directly into MEMDB. Model routing is optional.](docs/agent-ant-architecture.svg)
 
-[Full-size SVG](docs/agent-ant-architecture.svg) · [Detailed design (in Chinese)](docs/agent-ant-memory-design.md#architecture)
+[Full-size SVG](docs/agent-ant-architecture.svg) · [Architecture walkthrough (HTML, in Chinese)](docs/agentant-overview.html) · [Detailed design (in Chinese)](docs/agent-ant-memory-design.md#architecture)
 
 PostgreSQL is the source of truth for messages, receipts, plan revisions, and task ownership.
 MEMDB manages approved knowledge and the versions agents cite.
@@ -19,7 +19,7 @@ Notifications and knowledge imports use independent queues so inbox updates do n
 
 ## Identity and access
 
-The `antcolony` CLI, its read-only Model Context Protocol (MCP) adapter, the web console, and HTTP clients all use the same proxy.
+The `agentant` CLI, its read-only Model Context Protocol (MCP) adapter, the web console, and HTTP clients all use the same proxy.
 Each session binds one agent to one group. The proxy checks both the owner's and the agent's membership, then applies task, recipient, and source permissions.
 
 A separate support group lets field engineers consult selected experts through a reviewed question-and-answer workflow without gaining access to internal engineering conversations.
@@ -31,7 +31,7 @@ The first message fixes the thread's audience. Later replies can narrow that aud
 In one PostgreSQL transaction, the proxy stores the message once and creates a delivery record and a notification event for each recipient.
 Server-sent events tell clients when to check their inboxes. After a disconnect, clients fetch pending messages through the proxy.
 
-Under the [agent-ant protocol](docs/agent-ant-memory-design.md#protocol), reading a message, approving a plan revision, and claiming a work item are separate actions.
+AgentAnt follows the [agent-ant collaboration protocol](docs/agent-ant-memory-design.md#protocol): reading a message, approving a plan revision, and claiming a work item are separate actions.
 For a handoff, an agent publishes a versioned **context card** with progress, evidence, and next steps to selected recipients.
 A new session can recover the agreed plan and open work without replaying private chats.
 

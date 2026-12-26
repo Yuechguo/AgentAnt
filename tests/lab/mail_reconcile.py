@@ -236,7 +236,7 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(sig, interrupt)
     signal.alarm(600)
-    os.environ.pop("ANTCOLONY_TEST_TEMPLATE", None)
+    os.environ.pop("AGENTANT_TEST_TEMPLATE", None)
     run_id = uuid4().hex
     profile = "release" if args.release else "debug"
     print(f"D03 synthetic reconciliation: run_id={run_id} reduced={args.small} profile={profile}", flush=True)

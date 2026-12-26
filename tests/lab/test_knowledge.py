@@ -202,7 +202,7 @@ class Knowledge(LabCase):
         self.request(asset(pin), status=404)
 
     def test_staged_upload_is_cancelled_if_approval_is_no_longer_valid(self):
-        _, port = self.lab.ingest(ANTCOLONY_INDEX_OFF="1")
+        _, port = self.lab.ingest(AGENTANT_INDEX_OFF="1")
         source = Source(self, METHODS, port)
         source.preview()
         source.approve()
@@ -215,7 +215,7 @@ class Knowledge(LabCase):
         self.assertFalse(self.search("Align the measurement", "route-a")["hits"])
 
     def test_slow_site_body_does_not_hold_an_authorization_lock(self):
-        _, port = self.lab.ingest(ANTCOLONY_INDEX_OFF="1")
+        _, port = self.lab.ingest(AGENTANT_INDEX_OFF="1")
         source = Source(self, REPORTS, port)
         source.preview()
         source.approve()
@@ -232,7 +232,7 @@ class Knowledge(LabCase):
         self.assertEqual(self.sql("SELECT count(*) FROM source_objects"), "0")
 
     def test_disjoint_identities_resume_holes_and_cancel_before_activation(self):
-        _, port = self.lab.ingest(ANTCOLONY_INDEX_OFF="1")
+        _, port = self.lab.ingest(AGENTANT_INDEX_OFF="1")
         src = Source(self, REPORTS, port)
         wrong_site = self.lab.site(METHODS)
         src.site("/capabilities", method="GET", token=self.lab.tokens["route-a"], status=401)

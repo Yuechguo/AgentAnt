@@ -65,8 +65,8 @@ class Source:
                        check=True, timeout=8)
 
     def collect(self, phase, expect=0, *, args=()):
-        env = {**self.lab.env, "ANTCOLONY_SITE_TOKEN": self.token,
-               "ANTCOLONY_INGEST_URL": f"http://127.0.0.1:{self.port}"}
+        env = {**self.lab.env, "AGENTANT_SITE_TOKEN": self.token,
+               "AGENTANT_INGEST_URL": f"http://127.0.0.1:{self.port}"}
         proc = subprocess.run([BIN / "ant-collector", phase, "--source", self.source, "--root", self.root, *args],
                               env=env, capture_output=True, text=True, timeout=30)
         self.case.assertNotIn(self.token, proc.stderr + proc.stdout)

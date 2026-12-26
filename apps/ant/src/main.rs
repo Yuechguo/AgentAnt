@@ -38,9 +38,9 @@ impl From<Error> for CliError {
 
 #[derive(Parser)]
 #[command(
-    name = "antcolony",
+    name = "agentant",
     version,
-    about = "Non-interactive client for an isolated AntColony prototype",
+    about = "Non-interactive client for an isolated AgentAnt prototype",
     after_help = "Loopback lab only. Use login, init, status, resume. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
 )]
 struct Cli {

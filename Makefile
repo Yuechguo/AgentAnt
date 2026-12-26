@@ -5,7 +5,7 @@
 .NOTPARALLEL:
 PYTHON ?= python3
 CONSOLE := pnpm --dir apps/console
-LAB := ANTCOLONY_TEST_TEMPLATE=1 $(PYTHON) -m unittest discover -s tests/lab -v
+LAB := AGENTANT_TEST_TEMPLATE=1 $(PYTHON) -m unittest discover -s tests/lab -v
 # Test the packaged applications on a short workload without opting into a
 # two-hour test. A full run always uses release binaries.
 DRILL_RELEASE := $(if $(filter 1,$(FULL) $(LAB_RELEASE)),release)
@@ -14,7 +14,7 @@ MODEL_SAMPLES ?= 100
 export PYTHONDONTWRITEBYTECODE := 1
 # Physical recovery, process drills and the interactive lab must always
 # provision their own PGDATA. Only the unittest launcher opts into cloning.
-unexport ANTCOLONY_TEST_TEMPLATE
+unexport AGENTANT_TEST_TEMPLATE
 
 # Optional, untracked toolchains on development machines. A normal checkout
 # uses rustup, node, pnpm and PostgreSQL 16 from the environment.
@@ -175,7 +175,7 @@ sandbox: build console-build
 	$(PYTHON) tests/lab/sandbox.py
 
 sandbox-knowledge: build console-build
-	ANTCOLONY_LAB_INGEST=1 $(PYTHON) tests/lab/sandbox.py
+	AGENTANT_LAB_INGEST=1 $(PYTHON) tests/lab/sandbox.py
 
 sandbox-support: build console-build
 	$(PYTHON) tests/lab/sandbox.py --support
