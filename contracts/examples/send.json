@@ -1,0 +1,5 @@
+{
+  "target": { "kind": "agent", "id": "cache-b" },
+  "type": "question",
+  "body": "Do both reports cover the same time window and request set?"
+}

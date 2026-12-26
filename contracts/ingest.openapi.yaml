@@ -1,0 +1,358 @@
+openapi: 3.1.0
+info:
+  title: MEMDB internal ingest (isolated site listener)
+  version: 0.1.0
+  description: |
+    Only mounted by the isolated ANTCOLONY_INGEST_ONLY process on loopback.
+    A site token is scoped to a registered workspace, group and source alias.
+    The collaboration proxy never mounts these routes. Production mTLS remains gated.
+
+    A preview may transfer only selected metadata and a manifest digest. Content
+    batches require an approved run and a current lease. Completion (202) means
+    staged, not searchable; only published runs may serve results.
+x-enabled: true
+servers:
+  - url: http://127.0.0.1:8788
+security:
+  - siteIdentity: []
+paths:
+  /ingest/v1/capabilities:
+    get:
+      operationId: ingest_capabilities
+      responses:
+        '200':
+          description: Limits for this authenticated site
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_version, max_batch_bytes, max_items]
+                properties:
+                  api_version: {const: '1'}
+                  max_batch_bytes: {type: integer, minimum: 1}
+                  max_items: {type: integer, minimum: 1}
+                  site_id: {$ref: '#/components/schemas/Id'}
+                  source_id: {$ref: '#/components/schemas/Id'}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/tracked:
+    get:
+      operationId: get_tracked_revision
+      summary: Read the last published Git cursor only when its owner opted into follow
+      responses:
+        '200':
+          description: Previous selection is an upper bound, never permission to select a new path
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [group_id, source_id, binding_id, base_revision, asset_ids]
+                properties:
+                  group_id: {$ref: '#/components/schemas/Id'}
+                  source_id: {$ref: '#/components/schemas/Id'}
+                  binding_id: {type: string, format: uuid}
+                  base_revision: &git {type: string, pattern: '^([0-9a-f]{40}|[0-9a-f]{64})$'}
+                  asset_ids:
+                    type: array
+                    uniqueItems: true
+                    maxItems: 128
+                    items: {$ref: '#/components/schemas/Id'}
+                  pending:
+                    type: object
+                    required: [preview_id, manifest_digest]
+                    properties:
+                      preview_id: {type: string, format: uuid}
+                      manifest_digest: {$ref: '#/components/schemas/Digest'}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/changes:
+    post:
+      operationId: propose_revision
+      summary: Authenticated site webhook for a re-resolved Git ref. No content, approval or publication.
+      description: |
+        Only an explicitly followed active binding at the exact base revision is eligible.
+        Omitted assets are permanently retired on the old run. Replacements require Owner review.
+        An active manual preview or a different pending revision cannot be superseded.
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [binding_id, base_revision, source_revision, manifest_digest, selected]
+              properties:
+                binding_id: {type: string, format: uuid}
+                base_revision: *git
+                source_revision: *git
+                manifest_digest: {$ref: '#/components/schemas/Digest'}
+                selected: {$ref: '#/components/schemas/Selected'}
+      responses:
+        '200':
+          description: Deduplicated metadata preview; the published cursor has not advanced
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preview_id]
+                properties:
+                  preview_id: {type: string, format: uuid}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/previews/claim:
+    post:
+      operationId: claim_preview
+      summary: Claim metadata preview work for the authenticated site only
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      responses:
+        '200':
+          description: Preview lease; never authorizes content delivery
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Lease'}
+                  - type: object
+                    required: [preview_id, binding_id, site_id, source_id, group_id, mode]
+                    properties:
+                      preview_id: {$ref: '#/components/schemas/Id'}
+                      binding_id: {$ref: '#/components/schemas/Id'}
+                      site_id: {$ref: '#/components/schemas/Id'}
+                      source_id: {$ref: '#/components/schemas/Id'}
+                      group_id: {$ref: '#/components/schemas/Id'}
+                      mode: {enum: [snapshot, summary]}
+        '204': {description: No eligible preview}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/previews/{preview}/manifest:
+    post:
+      operationId: submit_manifest
+      summary: Return selected metadata for approval, never content or credentials
+      parameters:
+        - {$ref: '#/components/parameters/Preview'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Manifest'}
+      responses:
+        '204': {description: Manifest recorded; separate approval is required}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/runs/claim:
+    post:
+      operationId: claim_run
+      summary: Lease an approved run; reassignment advances lease_epoch
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      responses:
+        '200':
+          description: Lease pins an approval and its exact input revision
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Lease'}
+                  - type: object
+                    required: [run_id, binding_id, source_revision, manifest_digest, policy_rev, received, selected, site_id, source_id, group_id, mode]
+                    properties:
+                      run_id: {$ref: '#/components/schemas/Id'}
+                      binding_id: {$ref: '#/components/schemas/Id'}
+                      source_revision: {$ref: '#/components/schemas/Id'}
+                      site_id: {$ref: '#/components/schemas/Id'}
+                      source_id: {$ref: '#/components/schemas/Id'}
+                      group_id: {$ref: '#/components/schemas/Id'}
+                      mode: {enum: [snapshot, summary]}
+                      selected: {$ref: '#/components/schemas/Selected'}
+                      manifest_digest: {$ref: '#/components/schemas/Digest'}
+                      policy_rev: {type: integer, minimum: 1}
+                      received: {$ref: '#/components/schemas/Received'}
+        '204': {description: No eligible run}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/runs/{run}:
+    get:
+      operationId: get_run
+      parameters: [{$ref: '#/components/parameters/Run'}]
+      responses:
+        '200':
+          description: Resume from the server ledger, not a local high-water mark
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, received, missing]
+                properties:
+                  state: {enum: [queued, uploading, staged, indexing, published, cancelled, failed]}
+                  received: {$ref: '#/components/schemas/Received'}
+                  missing:
+                    type: array
+                    uniqueItems: true
+                    items: {type: integer, minimum: 0}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/runs/{run}/renew:
+    post:
+      operationId: renew_run
+      parameters:
+        - {$ref: '#/components/parameters/Run'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lease_epoch]
+              properties:
+                lease_epoch: {$ref: '#/components/schemas/Epoch'}
+      responses:
+        '200':
+          description: Same holder and epoch; expiry uses the database clock
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Lease'}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/runs/{run}/batches:
+    post:
+      operationId: put_batch
+      summary: Check approval, holder, expiry and epoch before accepting exact approved bytes
+      parameters:
+        - {$ref: '#/components/parameters/Run'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lease_epoch, batch_no, digest, content]
+              properties:
+                lease_epoch: {$ref: '#/components/schemas/Epoch'}
+                batch_no: {type: integer, minimum: 0}
+                digest: {$ref: '#/components/schemas/Digest'}
+                content: {type: string, contentEncoding: base64, minLength: 1}
+      responses:
+        '200':
+          description: Original receipt for identical bytes at this run and batch number
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BatchReceipt'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/runs/{run}/complete:
+    post:
+      operationId: complete_run
+      parameters:
+        - {$ref: '#/components/parameters/Run'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lease_epoch, manifest_digest, batch_count]
+              properties:
+                lease_epoch: {$ref: '#/components/schemas/Epoch'}
+                manifest_digest: {$ref: '#/components/schemas/Digest'}
+                batch_count: {type: integer, minimum: 0}
+      responses:
+        '202': {description: Reconciled and staged exactly once; not yet published}
+        default: {$ref: '#/components/responses/Error'}
+  /ingest/v1/runs/{run}/fail:
+    post:
+      operationId: report_failure
+      parameters:
+        - {$ref: '#/components/parameters/Run'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lease_epoch, category]
+              properties:
+                lease_epoch: {$ref: '#/components/schemas/Epoch'}
+                category: {enum: [source_unavailable, permission_denied, revision_changed, integrity, invalid_input]}
+      responses:
+        '204': {description: Category recorded; retry policy belongs to the service}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    siteIdentity:
+      type: http
+      scheme: bearer
+      description: Dedicated short-lived lab identity. Never accepts collaboration tokens.
+  parameters:
+    Preview:
+      name: preview
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    Run:
+      name: run
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    Key:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+  schemas:
+    Id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+    Digest: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the agreed bytes}
+    Epoch: {type: integer, minimum: 1}
+    Lease:
+      type: object
+      required: [lease_epoch, expires_at]
+      properties:
+        lease_epoch: {$ref: '#/components/schemas/Epoch'}
+        expires_at: {type: string, format: date-time}
+    Manifest:
+      type: object
+      additionalProperties: false
+      required: [lease_epoch, source_revision, manifest_digest, selected]
+      properties:
+        lease_epoch: {$ref: '#/components/schemas/Epoch'}
+        source_revision: {$ref: '#/components/schemas/Id'}
+        manifest_digest: {$ref: '#/components/schemas/Digest'}
+        selected: {$ref: '#/components/schemas/Selected'}
+    Selected:
+      type: array
+      maxItems: 128
+      description: Sorted by asset_id. The manifest hashes canonical UTF-8 JSON with sorted keys, containing selected and source_revision.
+      items:
+        type: object
+        additionalProperties: false
+        required: [asset_id, digest, size_bytes, kind, locator]
+        properties:
+          asset_id: {$ref: '#/components/schemas/Id'}
+          digest: {$ref: '#/components/schemas/Digest'}
+          size_bytes: {type: integer, minimum: 1, maximum: 262144}
+          kind: {enum: [summary, method, counterexample, skill]}
+          locator: {type: string, minLength: 1, maxLength: 256}
+    BatchReceipt:
+      type: object
+      required: [batch_no, digest]
+      properties:
+        batch_no: {type: integer, minimum: 0}
+        digest: {$ref: '#/components/schemas/Digest'}
+    Received:
+      type: array
+      items: {$ref: '#/components/schemas/BatchReceipt'}
+  responses:
+    Error:
+      description: Rejected or unavailable; no paths, content or secrets
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [code, request_id, retryable, safe_message]
+            properties:
+              code: {type: string}
+              request_id: {type: string, format: uuid}
+              retryable: {type: boolean}
+              safe_message: {type: string}

@@ -1,0 +1,9 @@
+{
+  "invitations": [
+    {
+      "invitation_id": "c661ca87-f2f2-4bb1-9cca-b72c72bd63ab",
+      "group_id": "pd-routing",
+      "invited_by": "user-a"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "run_id": "synthetic-steady",
+  "revision": "sample-v2",
+  "metric": "cache_hit_ratio",
+  "window": {"start_s": 60, "end_s": 600},
+  "result": 0.78,
+  "limitations": "Excludes warm-up. No proof of the same request set; denominator unverified."
+}

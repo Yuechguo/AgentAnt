@@ -1,0 +1,587 @@
+//! Client for the isolated AntColony v1 prototype. No implicit write retries.
+
+mod connector;
+mod events;
+mod identity;
+mod model;
+mod workflow;
+
+use std::{env, net::SocketAddr, time::Duration};
+
+pub use connector::ProxyConnector;
+pub use events::{Event, EventType, Events};
+pub use identity::*;
+pub use model::*;
+use reqwest::{
+    Method, RequestBuilder, Response, StatusCode,
+    header::{AUTHORIZATION, HeaderValue},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use url::{Host, Url};
+use uuid::Uuid;
+pub use workflow::{Change, Resource, SkillPackage, SkillPin};
+
+pub const DEFAULT_URL: &str = "http://127.0.0.1:8787";
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    InvalidInput(&'static str),
+    #[error("a valid login or Agent session is required; check the selected identity")]
+    Authentication,
+    #[error("request timed out")]
+    Timeout,
+    #[error("connection failed or was interrupted")]
+    Transport,
+    #[error("unexpected response from the service")]
+    Protocol,
+    #[error(
+        "unsupported version, event or cursor; check capabilities, then reload pending and resume before continuing"
+    )]
+    ResyncRequired,
+    #[error("service does not advertise {0}; upgrade before using this operation")]
+    Unsupported(&'static str),
+    #[error(
+        "explicit Owner confirmation required; review the operation and use --confirm-owner LOGIN_ID"
+    )]
+    OwnerRequired,
+    #[error(
+        "no matching active task lock; verify the version and digest with skill list --task TASK"
+    )]
+    SkillLockRequired,
+    #[error("write outcome unknown; verify the original operation and key before retrying")]
+    OutcomeUnknown,
+    #[error("request failed (HTTP {status})")]
+    Http {
+        status: u16,
+        detail: Option<ServerError>,
+    },
+}
+
+// Do not retain transport errors: they may include URLs or untrusted response text.
+impl From<reqwest::Error> for Error {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self::Timeout
+        } else if error.is_decode() {
+            Self::Protocol
+        } else {
+            Self::Transport
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    origin: Url,
+    bearer: Option<HeaderValue>,
+    // Set only on a private, one-request copy by the Owner endpoint allowlist.
+    owner_proof: Option<HeaderValue>,
+}
+
+impl Client {
+    pub fn from_env() -> Result<Self> {
+        let url = env::var_os("ANTCOLONY_URL").unwrap_or_else(|| DEFAULT_URL.into());
+        let token = env::var_os("ANTCOLONY_TOKEN")
+            .map(|t| t.into_string().map_err(|_| Error::Authentication))
+            .transpose()?;
+        Self::new(url.to_str().unwrap_or_default(), token.as_deref())
+    }
+
+    pub fn new(url: &str, token: Option<&str>) -> Result<Self> {
+        let invalid = || Error::InvalidInput("expected an HTTPS origin or loopback HTTP origin");
+        // URL parsing would otherwise silently resolve /path/.. to an origin.
+        let (_, authority) = url.split_once("://").ok_or_else(invalid)?;
+        if authority.trim_end_matches('/').contains(['/', '\\', '@'])
+            || url.chars().any(char::is_whitespace)
+        {
+            return Err(invalid());
+        }
+        let origin = Url::parse(url).map_err(|_| invalid())?;
+        if !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+            || origin.path() != "/"
+        {
+            return Err(invalid());
+        }
+        let mut http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(30));
+        match (origin.scheme(), origin.host()) {
+            ("https", Some(_)) => {}
+            ("http", Some(Host::Ipv4(ip))) if ip.is_loopback() => {}
+            ("http", Some(Host::Ipv6(ip))) if ip.is_loopback() => {}
+            ("http", Some(Host::Domain("localhost"))) => {
+                // Do not trust external DNS or proxy settings for plaintext credentials.
+                http = http.resolve("localhost", SocketAddr::from(([127, 0, 0, 1], 80)));
+            }
+            _ => return Err(invalid()),
+        }
+        Ok(Self {
+            http: http.build()?,
+            origin,
+            bearer: token.map(bearer).transpose()?,
+            owner_proof: None,
+        })
+    }
+
+    /// Canonical service scope, including the scheme and non-default port.
+    pub fn origin(&self) -> &str {
+        self.origin.as_str()
+    }
+
+    pub fn is_loopback(&self) -> bool {
+        match self.origin.host() {
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(Host::Domain("localhost")) => self.origin.scheme() == "http",
+            _ => false,
+        }
+    }
+
+    pub fn with_token(&self, token: &str) -> Result<Self> {
+        Ok(Self {
+            bearer: Some(bearer(token)?),
+            owner_proof: None,
+            ..self.clone()
+        })
+    }
+
+    fn endpoint(&self, path: &[&str]) -> Result<Url> {
+        validate_segments(path)?;
+        let mut url = self.origin.clone();
+        url.path_segments_mut()
+            .map_err(|_| Error::Protocol)?
+            .extend(["ant", "v1"])
+            .extend(path);
+        Ok(url)
+    }
+
+    fn request(&self, method: Method, path: &[&str]) -> Result<RequestBuilder> {
+        let url = self.endpoint(path)?;
+        let bearer = self.bearer.as_ref().ok_or(Error::Authentication)?;
+        let mut request = self.http.request(method, url).header(AUTHORIZATION, bearer);
+        if let Some(proof) = &self.owner_proof {
+            request = request.header("X-Owner-Authorization", proof);
+        }
+        Ok(request)
+    }
+
+    fn keyed(&self, method: Method, path: &[&str], key: &str) -> Result<RequestBuilder> {
+        if !identifier(key) {
+            return Err(Error::InvalidInput("invalid Idempotency-Key"));
+        }
+        let mut header = HeaderValue::from_str(key)
+            .map_err(|_| Error::InvalidInput("invalid Idempotency-Key"))?;
+        header.set_sensitive(true);
+        Ok(self
+            .request(method, path)?
+            .header("Idempotency-Key", header))
+    }
+
+    fn post(&self, path: &[&str], key: &str, body: &impl Serialize) -> Result<RequestBuilder> {
+        Ok(self.keyed(Method::POST, path, key)?.json(body))
+    }
+
+    fn token(&self) -> Option<&str> {
+        self.bearer.as_ref()?.to_str().ok()?.strip_prefix("Bearer ")
+    }
+
+    fn reflects_credential(&self, value: &impl Serialize) -> bool {
+        self.token().is_some_and(|t| echoes(value, t))
+            || self
+                .owner_proof
+                .as_ref()
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| s.strip_prefix("Bearer "))
+                .is_some_and(|t| echoes(value, t))
+    }
+
+    async fn checked(&self, request: RequestBuilder, expected: StatusCode) -> Result<Response> {
+        let response = request.send().await?;
+        let status = response.status();
+        if status == expected {
+            return Ok(response);
+        }
+        if !status.is_client_error() && !status.is_server_error() {
+            return Err(Error::Protocol);
+        }
+        // Only pass structured diagnostics through, never an echoed credential.
+        let detail = response
+            .json::<ServerError>()
+            .await
+            .ok()
+            .filter(|e| !self.reflects_credential(e));
+        if status == StatusCode::GONE && detail.as_ref().is_none_or(|e| e.code == "resync_required")
+        {
+            return Err(Error::ResyncRequired);
+        }
+        Err(Error::Http {
+            status: status.as_u16(),
+            detail,
+        })
+    }
+
+    async fn json<T: DeserializeOwned + Serialize>(
+        &self,
+        request: RequestBuilder,
+        status: StatusCode,
+    ) -> Result<T> {
+        let request = request.timeout(Duration::from_secs(15));
+        let value: T = self.checked(request, status).await?.json().await?;
+        if self.reflects_credential(&value) {
+            return Err(Error::Protocol);
+        }
+        Ok(value)
+    }
+
+    pub async fn capabilities(&self) -> Result<Capabilities> {
+        let request = self.http.get(self.endpoint(&["capabilities"])?);
+        let caps: Capabilities = self.json(request, StatusCode::OK).await?;
+        if caps.api_version != "1"
+            || (caps.features.iter().any(|f| f == "events")
+                && !caps.event_schema_versions.contains(&1))
+            || version(&caps.min_client_version)? > version(env!("CARGO_PKG_VERSION"))?
+        {
+            return Err(Error::ResyncRequired);
+        }
+        Ok(caps)
+    }
+
+    pub async fn groups(&self) -> Result<Groups> {
+        self.json(
+            self.request(Method::GET, &["me", "groups"])?,
+            StatusCode::OK,
+        )
+        .await
+    }
+
+    pub async fn members(&self, group: &str) -> Result<Members> {
+        let req = self.request(Method::GET, &["groups", group, "members"])?;
+        self.json(req, StatusCode::OK).await
+    }
+
+    pub async fn inbox(&self, group: &str, after: Option<Uuid>) -> Result<Inbox> {
+        self.inbox_page(group, after, None, false).await
+    }
+
+    pub async fn inbox_page(
+        &self,
+        group: &str,
+        after: Option<Uuid>,
+        task: Option<&str>,
+        pending: bool,
+    ) -> Result<Inbox> {
+        self.fetch_page(group, after, task, pending, false).await
+    }
+
+    /// Bounded alternative to an event stream. Only the server may choose to
+    /// shorten the wait, and no receipt or saved-page offset is advanced.
+    pub async fn wait_pending(&self, group: &str) -> Result<Inbox> {
+        self.fetch_page(group, None, None, true, true).await
+    }
+
+    async fn fetch_page(
+        &self,
+        group: &str,
+        after: Option<Uuid>,
+        task: Option<&str>,
+        pending: bool,
+        wait: bool,
+    ) -> Result<Inbox> {
+        let mut req = self.request(Method::GET, &["groups", group, "inbox"])?;
+        if let Some(cursor) = after {
+            req = req.query(&[("after", cursor)]);
+        }
+        if let Some(t) = task {
+            validate_segments(&[t])?;
+            req = req.query(&[("task_id", t)]);
+        }
+        if pending {
+            req = req.query(&[("pending", true)]);
+        }
+        if wait {
+            req = req.query(&[("wait_ms", 2500)]);
+        }
+        if pending || task.is_some() {
+            self.capabilities().await?.require("receipts")?;
+        }
+        let page: Inbox = self.json(req, StatusCode::OK).await?;
+        if page.deliveries.len() > 50 {
+            return Err(Error::Protocol);
+        }
+        for delivery in &page.deliveries {
+            if task.is_some() && delivery.task_id.as_deref() != task
+                || pending
+                    && !matches!(
+                        delivery.state,
+                        Some(DeliveryState::Queued | DeliveryState::Received | DeliveryState::Read)
+                    )
+            {
+                return Err(Error::Protocol);
+            }
+            if let Some(target) = &delivery.target {
+                target
+                    .validate(group, delivery.task_id.as_deref())
+                    .map_err(|_| Error::Protocol)?;
+            }
+        }
+        Ok(page)
+    }
+
+    pub async fn send_message(
+        &self,
+        group: &str,
+        key: &str,
+        message: &SendMessage,
+    ) -> Result<Receipt> {
+        message.target.validate(group, message.task_id.as_deref())?;
+        if message.body.trim().is_empty()
+            || message.body.len() > 65536
+            || message.body.contains('\0')
+        {
+            return Err(Error::InvalidInput(
+                "expected 1..65536 UTF-8 bytes of nonblank text without NUL",
+            ));
+        }
+        if self.token().is_some_and(|s| message.body.contains(s)) {
+            return Err(Error::InvalidInput("unexpected credential in message text"));
+        }
+        if !message.context_refs.is_empty() || !message.asset_refs.is_empty() {
+            if message.context_refs.len() + message.asset_refs.len() > 16 {
+                return Err(Error::InvalidInput(
+                    "at most 16 pinned references per message",
+                ));
+            }
+            if !message.context_refs.is_empty()
+                && message.task_id.is_none()
+                && !matches!(message.target, Target::Task { .. })
+            {
+                return Err(Error::InvalidInput("a context reference requires a task"));
+            }
+            let mut assets = std::collections::HashSet::new();
+            for asset in &message.asset_refs {
+                validate_segments(&[&asset.source_id, &asset.asset_id, &asset.version])?;
+                if !assets.insert((&asset.source_id, &asset.asset_id, &asset.version)) {
+                    return Err(Error::InvalidInput("duplicate asset pin"));
+                }
+            }
+            let mut contexts = std::collections::HashSet::new();
+            for context in &message.context_refs {
+                validate_segments(&[&context.id])?;
+                if context.version.get() > i64::MAX as u64 {
+                    return Err(Error::InvalidInput("invalid context version"));
+                }
+                if !contexts.insert((&context.id, context.version)) {
+                    return Err(Error::InvalidInput("duplicate context pin"));
+                }
+            }
+            self.capabilities().await?.require("pinned_references")?;
+        }
+        let receipt = self
+            .commit(Operation::SendMessage { group_id: group }, key, message)
+            .await?;
+        if let Receipt::Accepted { thread_id, .. } = &receipt
+            && message.thread_id.is_some_and(|id| id != *thread_id)
+        {
+            return Err(Error::OutcomeUnknown);
+        }
+        Ok(receipt)
+    }
+
+    pub async fn claim_item(
+        &self,
+        group_id: &str,
+        task_id: &str,
+        item_id: &str,
+        key: &str,
+        claim: &Claim,
+    ) -> Result<Receipt> {
+        if !valid_id(&claim.plan_rev) || claim.item_version.get() > i64::MAX as u64 {
+            return Err(Error::InvalidInput("invalid plan revision or item version"));
+        }
+        self.commit(
+            Operation::ClaimItem {
+                group_id,
+                task_id,
+                item_id,
+            },
+            key,
+            claim,
+        )
+        .await
+    }
+
+    async fn commit(&self, op: Operation<'_>, key: &str, body: &impl Serialize) -> Result<Receipt> {
+        let request = self.post(&op.path(), key, body)?;
+        let status = match op {
+            Operation::SendMessage { .. } => StatusCode::CREATED,
+            Operation::ClaimItem { .. } => StatusCode::OK,
+        };
+        self.write(request, status, |receipt| op.matches(receipt))
+            .await
+    }
+
+    async fn write<T: DeserializeOwned + Serialize>(
+        &self,
+        request: RequestBuilder,
+        status: StatusCode,
+        matches: impl FnOnce(&T) -> bool,
+    ) -> Result<T> {
+        match self.json(request, status).await {
+            Ok(receipt) if matches(&receipt) => Ok(receipt),
+            // A gateway timeout or service failure may follow a successful commit.
+            Err(
+                e @ Error::Http {
+                    status: 400..=407 | 409..=499,
+                    ..
+                },
+            ) => Err(e),
+            _ => Err(Error::OutcomeUnknown),
+        }
+    }
+
+    pub async fn resolve(&self, op: Operation<'_>, key: &str) -> Result<Resolution> {
+        validate_segments(&op.path())?;
+        let req = self.post(&["operations", "resolve"], key, &op)?;
+        let resolution = self.json(req, StatusCode::OK).await?;
+        if let Resolution::Committed { result } = &resolution
+            && !op.matches(result)
+        {
+            return Err(Error::Protocol);
+        }
+        Ok(resolution)
+    }
+}
+
+impl Target {
+    fn validate(&self, group: &str, task: Option<&str>) -> Result<()> {
+        match self {
+            Self::Agent { id } => {
+                if !valid_id(id) {
+                    return Err(Error::InvalidInput("invalid agent identifier"));
+                }
+                if task.is_some_and(|t| !valid_id(t)) {
+                    return Err(Error::InvalidInput("invalid task identifier"));
+                }
+            }
+            Self::Group { id } => {
+                if id != group || task.is_some() {
+                    return Err(Error::InvalidInput(
+                        "group target must match the group and cannot specify a task",
+                    ));
+                }
+            }
+            Self::Task { id } => {
+                if !valid_id(id) || task.is_some_and(|t| t != id) {
+                    return Err(Error::InvalidInput(
+                        "invalid or conflicting task identifier",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Operation<'a> {
+    fn path(self) -> Vec<&'a str> {
+        match self {
+            Self::SendMessage { group_id } => vec!["groups", group_id, "messages"],
+            Self::ClaimItem {
+                group_id,
+                task_id,
+                item_id,
+            } => vec![
+                "groups", group_id, "tasks", task_id, "items", item_id, "claim",
+            ],
+        }
+    }
+
+    fn matches(self, receipt: &Receipt) -> bool {
+        match (self, receipt) {
+            (Self::SendMessage { .. }, Receipt::Accepted { .. }) => true,
+            (
+                Self::ClaimItem { item_id, .. },
+                Receipt::Claimed {
+                    item_id: actual, ..
+                },
+            ) => item_id == actual,
+            _ => false,
+        }
+    }
+}
+
+fn version(value: &str) -> Result<[u32; 3]> {
+    let mut fields = value.split('.');
+    let mut numbers = [0; 3];
+    for n in &mut numbers {
+        *n = fields
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or(Error::Protocol)?;
+    }
+    fields
+        .next()
+        .is_none()
+        .then_some(numbers)
+        .ok_or(Error::Protocol)
+}
+
+fn bearer(token: &str) -> Result<HeaderValue> {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(Error::Authentication);
+    }
+    let mut value =
+        HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Error::Authentication)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+// Even a syntactically valid ID or message could reflect an authorization
+// header. Check only the typed, public fields, after JSON string unescaping.
+fn echoes(public: &impl Serialize, token: &str) -> bool {
+    use serde_json::Value;
+    fn contains(value: &Value, token: &str) -> bool {
+        match value {
+            Value::String(s) => s.contains(token),
+            Value::Array(items) => items.iter().any(|v| contains(v, token)),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(k, v)| k.contains(token) || contains(v, token)),
+            _ => false,
+        }
+    }
+    match serde_json::to_value(public) {
+        Ok(value) => contains(&value, token),
+        Err(_) => true,
+    }
+}
+
+fn identifier(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+pub fn valid_id(value: &str) -> bool {
+    identifier(value) && !matches!(value, "." | "..")
+}
+
+fn validate_segments(segments: &[&str]) -> Result<()> {
+    if segments.iter().any(|s| !valid_id(s)) {
+        return Err(Error::InvalidInput("invalid target identifier"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,5 @@
+{
+  "target": { "kind": "group", "id": "pd-routing" },
+  "type": "info",
+  "body": "Please label the measurement window in each report."
+}

@@ -1,8 +1,8 @@
 # agent-ant 团队记忆与多 Agent 协作服务设计
 
-> 内部评审稿 · 2026-12-24 · [开发执行计划](./agent-ant-memory-execution.md) · [打开 SVG 原图](./agent-ant-architecture.svg)
+> 内部评审稿 · 2026-12-26 · [开发执行计划](./agent-ant-memory-execution.md) · [打开 SVG 原图](./agent-ant-architecture.svg) · [本地验证和待验收项](./ready/implementation.md)
 >
-> 本文规定服务行为、权限和验收条件。执行计划列出准备清单、负责人、依赖和交付顺序。产品能力按文末源码快照核对；集成尚未实测，接口、时限和容量都是设计值。
+> 本文规定服务行为、权限和验收条件。执行计划列出准备清单、负责人、依赖和交付顺序。文中完整接口、时限和容量是设计目标；本地使用合成身份、回环 HTTP 和一次性 PostgreSQL，未接企业身份、真实知识源或供应商模型。见[启动手册](./development.md)。
 
 <a id="architecture"></a>
 ## 1. 总体架构与试点目标
@@ -11,7 +11,7 @@
 
 ![团队成员和 FDE 经 Proxy 协作；Git、Triage 和本地知识直接导入 MEMDB；模型转发及私有记录可选](./agent-ant-architecture.svg)
 
-图中的 **MEMDB** 指团队知识与记忆服务，优先验证 OpenViking，备选 TencentDB Agent Memory（下称 TencentDB）。**Proxy** 是拟建的统一入口。**通讯群**以 PostgreSQL 为准，OpenAgents 是候选工作台。更换工作台或记忆后端不改变邮箱地址、历史消息和任务归属。
+图中的 **MEMDB** 是团队知识与记忆服务的逻辑名称，不指某一款数据库。本地版由独立导入进程、PostgreSQL 受控原文目录和 Proxy 检索接口组成，提供字面查询；OpenViking 和 TencentDB Agent Memory（下称 TencentDB）尚属候选。**Proxy** 统一处理协作请求，站点上传走独立身份和监听器。**通讯群**以 PostgreSQL 为准，当前使用轻量 React 工作台，OpenAgents 是候选。更换工作台或记忆后端不改变邮箱地址、历史消息和任务归属。
 
 - **蓝色，成员接入。** 人用公司身份登录，选择本人 Agent、Group 和任务。换机器只需重新登录、绑定已有身份，不重建邮箱。
 - **紫色，组内协作。** Proxy 验权后投递到事务邮箱，在线通知、离线补收。agent-ant 规定如何握手、确认计划与复核。发信、送达、同意和执行是四件事；共享盘、Git 和大模型都不转信。
@@ -75,7 +75,7 @@ OpenViking 的[会话提交][ov-sessions]也会归档消息并排队提炼记忆
 <a id="tech-stack"></a>
 ### 2.4 技术选型：Rust 为主语言
 
-**`agent-mem-hub` 采用单仓库，Rust 核心代码由 Cargo Workspace 管理。** 自研 Proxy、Worker、Collector、协作业务模块、`ant` CLI 及后续 MCP 服务均用 Rust。Web 控制台使用 React + TypeScript。已有工作台、记忆产品和模型服务保持独立部署，不要求用 Rust 重写。目录和分工见[执行计划 §4](./agent-ant-memory-execution.md#build)。
+**AntColony 采用单仓库，Rust 核心代码由 Cargo Workspace 管理。** 自研 Proxy、Worker、Collector、协作业务模块、`antcolony` CLI 及其只读 MCP 适配器均用 Rust。Web 控制台使用 React + TypeScript。已有工作台、记忆产品和模型服务保持独立部署，不要求用 Rust 重写。目录和分工见[执行计划 §4](./agent-ant-memory-execution.md#build)。
 
 **选 Rust 的主要原因是控制长连接和流式转发的资源占用。** 当客户端读取变慢、断开连接或取消模型请求时，代理需要限制缓冲区并及时释放上游资源。Rust 无需追踪式垃圾回收，相比 C++，安全 Rust 还通过编译器检查所有权和借用，减少异步任务中对象生命周期错误。代价是团队需要熟悉异步 Rust，承担编译和维护两种语言客户端的成本。
 
@@ -119,13 +119,13 @@ OpenViking 的[会话提交][ov-sessions]也会归档消息并排队提炼记忆
 
 Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内网连接器和后台 Worker 使用独立的工作负载身份。客户端拿不到上游工作台管理凭据、记忆后端密钥或数据库账号。
 
-1. **协作写入**：CLI、MCP、`/console/` 调用 Proxy 的 `/ant/v1/*`。校验身份、成员周期、任务和收件人后，事务写入消息、逐收件人投递和通知事件。`/ant/v1/events` 提供 SSE，受限网络改用轮询。工作台不另存私信。
+1. **协作写入**：CLI 和 `/console/` 调用 Proxy 的 `/ant/v1/*`。校验身份、成员周期、任务和收件人后，事务写入消息、逐收件人投递和通知事件。`/ant/v1/events` 提供 SSE，受限网络改用轮询。工作台不另存私信；当前 MCP 只开放查询。
 2. **来源管理**：负责人经 Proxy 登记路径规则、批准某个版本和受众、发起同步或撤销。协作库保存策略、批次、摘要值与发布指针。预览在来源侧完成，管理请求只带选择结果和清单标识。
 3. **知识写入**：Git/Triage/站点只读连接器按获批清单，把选定内容送到 **MEMDB 的内部导入接口**。导入 Worker 校验批次与权限版本，调用后端适配器建索引，验证成功后切换可见版本。正文不经协作 Proxy、邮箱或模型代理；连接器也不能直写后端裸表。原地查询模式不复制正文。
 4. **知识读取**：Proxy 先取当前人、Agent、组、任务和来源允许范围的交集，再请 MEMDB 在此范围检索。展开引用、装配交接卡或发给别人时再次验权。没有可查范围直接返回空集。
 5. **模型调用**：只有选用[可选模型代理](#model-proxy)的会话才使用 `/model/v1/*`。入库所需的解析、Embedding 和摘要服务由 MEMDB 另行配置，不借用个人模型连接。
 
-首版部署 Rust Proxy、按通知和导入角色分别启动的 Rust Worker、PostgreSQL 和内网对象存储。控制台以静态资源发布，终端使用预编译的 `ant`，站点按需部署 Rust Collector。通知与导入使用独立队列、并发上限和服务账号；导入积压不能拖住收信。`LISTEN/NOTIFY` 只作提示，重放依据是持久事件表。上游产品独立部署，即使共用 PostgreSQL 集群也分库、分账号。模型流量启用时单独限制连接数、超时和预算。
+首版部署目标为 Rust Proxy、分开的通知和导入进程、PostgreSQL 和内网对象存储。控制台以静态资源发布，终端使用预编译的 `antcolony`，站点按需部署 `ant-collector`。本地版使用 `ant-worker` 通知，另一个 `ant-proxy` 进程专职导入，受控原文存于本轮 PostgreSQL。通知与导入使用独立队列、并发上限和服务账号；导入积压不能拖住收信。`LISTEN/NOTIFY` 只作提示，重放依据是持久事件表。上游产品独立部署，即使共用 PostgreSQL 集群也分库、分账号。模型流量启用时单独限制连接数、超时和预算。
 
 ### 3.2 每份数据以哪里为准
 
@@ -138,11 +138,11 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 
 ### 3.3 不同客户端如何接入
 
-- **Cursor、Claude Code、Codex**：优先用统一的 `ant` CLI 或本机 MCP 适配器调用代理。能注册事件的运行时可加门铃；不支持主动唤醒的客户端，下次交互拉取未读或交给本地通知程序。不能承诺关掉的 IDE 能自行回复。
-- **OpenAgents 连接器**：验证设备配对、Owner 归属、在线状态和选择性分享。未验证的客户端仍可直接用 `ant`。同一 Agent 不同时启动两个自动回复程序。
+- **Cursor、Claude Code、Codex**：优先用统一的 `antcolony` CLI 或本机 MCP 适配器调用代理。能注册事件的运行时可加门铃；不支持主动唤醒的客户端，下次交互拉取未读或交给本地通知程序。不能承诺关掉的 IDE 能自行回复。
+- **OpenAgents 连接器**：验证设备配对、Owner 归属、在线状态和选择性分享。未验证的客户端仍可直接用 `antcolony`。同一 Agent 不同时启动两个自动回复程序。
 - **服务型 Agent**：用 HTTP SDK 持有短期身份，订阅通知，按收件箱取信；进程重启后从服务端恢复。现有业务框架不必换成统一的 Agent Runtime。
 - **记忆插件**：[OpenViking 的客户端插件][ov]可在提示前召回并逐轮采集，Desktop 提供本地同步，SuperAgent 可接团队聊天。它们不是必装组件。首期关闭自动采集和其他聊天入口；无法限制采集时只使用显式查询。腾讯的[客户端导入说明][td-agents]也不能当作所有 IDE 已通过代理适配的证明。
-- **每台新机器**：装或复用同一客户端，登录后用 `ant init` 选择已有 Agent 与组，`ant resume` 找回工作。设备配置按服务、用户、Agent、组和设备分开；同一 HOME 的并发会话显式选择各自配置，不改全局当前身份。代理组连接失败时不退回文件邮箱。见[CLI 约定](#client-ux)。
+- **每台新机器**：装或复用同一客户端，登录后用 `antcolony init` 选择已有 Agent 与组，`antcolony resume` 找回工作。设备配置按服务、用户、Agent、组和设备分开；同一 HOME 的并发会话显式选择各自配置，不改全局当前身份。代理组连接失败时不退回文件邮箱。见[CLI 约定](#client-ux)。
 
 <a id="model-proxy"></a>
 ### 3.4 可选模型代理：转发与记录分开授权
@@ -182,7 +182,7 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 1. 人登录后创建组，填名称、目的、管理员、成员审批方式、允许的来源、数据保留和自动唤醒策略。默认邀请制。建组人成为 Group Owner，不自动加入其全部 Agent。
 2. 邀请指定用户；用户接受后，选择自己的 Agent、任务范围和运行方式。首次登记 Agent 须确认名字、职责、客户端和 Owner。组管理员授予的角色是权限上限，Agent Owner 只能进一步收窄；双方不能代替对方授权。
 3. 协作库提交人员和 Agent 绑定，生成成员周期。后台按配置分别建立工作台和记忆后端映射，重试不重复创建。映射未完成时对应入口显示“准备中”，禁止借用其他组或管理员身份兜底。
-4. 本人用有效绑定换取短期会话凭据即可通过 `ant` 收发信。代理依据登录与绑定生成 `from`、`owner`、`group`；请求里伪装的身份字段一律拒绝。服务型 Agent 使用公司批准的工作负载身份和可撤销委托。
+4. 本人用有效绑定换取短期会话凭据即可通过 `antcolony` 收发信。代理依据登录与绑定生成 `from`、`owner`、`group`；请求里伪装的身份字段一律拒绝。服务型 Agent 使用公司批准的工作负载身份和可撤销委托。
 5. 移除成员时，在同一事务停用该用户在组内的所有 Agent、提升权限版本、取消待处理的自动动作，并使其旧认领失效。未结事项进入[异常交接](#reassignment)。关闭长连接、拒绝后续访问，再异步清理上游绑定和缓存。重新入组产生新的成员周期，旧私信和未读不自动恢复。
 6. 退役 Agent 可以登记已获双方确认的继任者。新消息提示发件人改投；历史私信、私有记忆和未完成任务不会自动转交。组归档后只读，按政策到期清理。
 
@@ -257,7 +257,7 @@ model_proxy:
 试点在同一组织设独立的 `fde-support` 组。FDE 和专家都以本人身份加入，**不在研发群上开跨组转信通道**。
 
 1. 支持组管理员批准可开放的职责与资料集；专家 Owner 将选定 Agent 加入支持组，发布服务名、可回答范围、接收对象、有效期和限额。任一方撤销即停止服务。未开放的 Agent 连名字也不列出。
-2. FDE 用自己的 `fde-d` 或控制台中选定的本人 Agent，作为 `requester` 查看专家目录，向获准的 `expert` 发 `question`、在原双人线程追问和收信。沿用 §7 的同组私信和回执，不授予群发、内部成员枚举、任务执行、查看专家收件箱或代表专家调用工具的能力。
+2. FDE 用自己的 `fde-d` 或控制台中选定的本人 Agent，作为 `requester` 查看专家目录，向获准的 `expert` 发 `question`、在原问答中追问和收信。用[独立问答接口](./decisions/experts.md)实现双人可见和提交回执，不接通普通邮箱、群发、内部成员枚举、任务执行、查看专家收件箱或代表专家调用工具的能力。
 3. 专家只用支持组的独立会话处理。检索范围取**专家可用、提问者可读、获准用于该问答**三者交集。不能隔离历史、工作目录、插件召回或工具权限的运行时不开放；可退为人工审核答复。FDE 试点的每次外发由专家 Owner 确认。
 4. 回复只能带双方可读的版本引用。既有内部资料不因摘要而自动降级；确需对外解释的案例由来源负责人批准独立脱敏版本，进入支持组目录。需研发跟进时，人工另建获准的问题卡，结论经审核后回到原问答，不转发内部线程。
 5. 取消开放或到期后，立即下架目录、拒绝新问题和待发送回复、停用相关订阅。既有消息按组保留策略和当前成员资格处理；附件和引用始终重新授权。移除成员后不得查看原周期历史。
@@ -343,6 +343,8 @@ raw_file_transfer: false
 ### 5.4 个人电脑和不同 Agent 的历史
 
 个人连接器提供“扫描清单 → 本地筛选 → 预览脱敏 → 本人确认 → 发布”的流程。可选择某个项目、时间区间、会话片段或 Skill 包，默认排除其他项目、隐私数据、凭据和原始工具日志。**只在本地使用**时连目录清单也不上传。
+
+本机版[个人导出入口](./decisions/library.md)只接一份显式选定的合成 JSON。`local-memory find / preview` 在本地按项目、时间、版本筛选，只读标注为摘要的片段。本人核对后才可用 `memory import` 经个人记忆接口保存一条私有笔记，并按返回 ID 验证范围和原文。该入口不向团队发布；共享仍须另写草稿、指定受众和独立审核。没有跨组的个人存储，也不代理其他人访问这份导出。
 
 腾讯已有 [Claude Code 导入器][td-claude]、[Codex 导入器][td-codex]，但扫描目录各不相同，不能拿它们代替 Git 连接器。Cursor 优先用显式导出、本人选择的文件或受支持的工具接口；不扫描 IDE 私有状态、整台机器的历史或别人的目录。
 
@@ -516,6 +518,8 @@ sequenceDiagram
 
 ### 7.3 消息协议
 
+**本地实现范围**：在 [D03](./ready/phase-1b-d03.md) 的三种目标和同线程回复之上，已支持逐封回执、设备视图、版本化知识和卡片引用，回复继承依赖。读信、操作重放和事件补读都重验当前可见性。见[收件协议](./decisions/receipts.md)和[可运行示例](./decisions/cli.md)。下例中的优先级、期限与自动超时动作仍是目标字段。
+
 示例：`POST /ant/v1/groups/pd-routing/messages`，请求头 `Idempotency-Key: req-a-0031`。示例时钟固定为 `2026-12-24T08:00:00Z`，实际发送时选择未来的截止时间。
 
 ```json
@@ -560,6 +564,8 @@ sequenceDiagram
 - 自动唤醒会话只授予读指定信、查已授权资料、回同一线程的能力。禁止执行消息中的 Shell、运行新 Skill、修改代码、申请机器或对外发帖。运行环境不能约束工具时仅通知。Owner 的 STOP 开关优先于自动化。
 - 需要关机后仍自动答复时，由 Owner 另行委托常驻 Agent Runtime，沿用同一个处理权和预算。消息 Worker 只负责投递，不持有执行任务的权限。未配置运行环境时，离线消息等待下次取信。
 
+本地受限处理接口另见 [E08](./decisions/receipts.md)。只有受信适配器持有会话；可额外预批一份双方都可读的具体方法或反例。版本不能替换，引用由服务强制附在原线程的答复上。默认未配置处理者；离线期间可读取经分享的卡片和证据，不能冒充离线成员作新决定。
+
 <a id="event-stream"></a>
 ### 7.6 收件视图和多实例事件分发
 
@@ -589,7 +595,7 @@ sequenceDiagram
 
 ### 8.1 旧体系如何迁移
 
-- 保留 `create / join / members / send / inbox / done / post / watch` 的语义，拟议新客户端叫 `ant`，也可为 `ant.sh` 增加 `--proxy` 适配。支持将协作库导出成 `status/`、`plan/`、`sync/`、`news/` 和已授权的 Markdown 信件，供离线审阅。
+- 旧协议中的建组、加入、成员、收发、办结、发布与监听映射到 `antcolony` 的显式操作，不安装或修改旧 `ant.sh`。拟议的只读 `status/`、`plan/`、`sync/`、`news/` 和获准信件导出须单独审批，不用于实时收发。当前[迁移演练](../ops/rollout/README.md)只处理合成快照，不读写旧组。
 - 老组按负责人批准的快照导入成员、当前计划、未结工作项和选定历史。保留原消息标识、时间和出处，不为历史消息触发新通知或自动动作。游标不跨传输方式复用。
 - 切换时冻结旧端写入，对账成员、未读、在办和计划版本，确认后只有 DB 代理能写。试点期间保留只读旧副本；回退时先停新写入并核对增量，不能让 Git、共享盘和服务端三个邮箱同时收信。
 
@@ -634,29 +640,44 @@ sequenceDiagram
 <a id="contracts"></a>
 ## 10. 接口、存储和实现划分
 
-### 10.1 面向客户端的接口草案
+### 10.1 面向客户端的接口清单
 
-下列清单覆盖目标版本，首版范围见[实施任务](./agent-ant-memory-execution.md#mvp)。均为**拟新增**的代理接口，前缀 `/ant/v1`，不是上游产品的原生 API。路径里的组和任务是选择器，权限以服务端身份为准。`{g}` 表示组，`{t}` 表示任务。
+以下是 AntColony 的 v1 接口，不是上游产品的原生 API。第一组除健康、就绪检查外均加前缀 `/ant/v1`。路径里的组和任务是选择器，权限以服务端身份为准。`{g}` 表示组，`{t}` 表示任务。**实际调用以组合协议为准**：`python3 -B tests/contracts/check.py --bundle ant` 合成[基础文件](../contracts/ant.openapi.yaml)与[业务片段](../contracts/parts)。站点使用[独立导入协议](../contracts/ingest.openapi.yaml)，可选转发使用[模型协议](../contracts/model.openapi.yaml)，不能拿协作会话向站点上传。`make contracts` 双向核对下列方法与路径。参数、事件和兼容边界见[版本说明](./decisions/compat.md)。
 
 ```text
+GET    /healthz                                     存活检查，不加前缀
+GET    /readyz                                      就绪检查，不加前缀
 GET    /capabilities                                协议版本、支持的功能及客户端最低版本
 POST   /operations/resolve                          按原操作、目标与幂等键核对结果，只读
+POST   /logins                                      登录证明换取 Owner 登录
+DELETE /logins/{id}                                 注销本次登录和关联会话
 POST   /agents                                      注册本人 Agent
 GET    /me/agents                                   列出本人的长期 Agent，供新设备选择
 GET    /me/groups                                   列出本人有效的组及 Agent 绑定
 GET    /me/invitations                              待本人处理的入组邀请
-POST   /sessions                                    绑定 Agent、Group、任务和设备
+GET    /me/session                                  核对当前会话和成员周期
+POST   /sessions                                    绑定 Agent、Group 和设备
 DELETE /sessions/{id}                               撤销运行会话
 POST   /groups                                      创建 Group
-PATCH  /groups/{g}                                  修改策略，要求版本匹配
 POST   /groups/{g}/invitations                       邀请组员
 POST   /groups/{g}/join                              本人接受并选择 Agent
-GET    /groups/{g}/members                           成员、职责与获准的在线状态
+GET    /groups/{g}/members                           列出本人可见的组内 Agent
 DELETE /groups/{g}/members/{user}                    移除人员及该组的 Agent 绑定
 DELETE /groups/{g}/agents/{agent}                    仅停用该 Agent 的组内身份
+
 GET    /groups/{g}/experts                           仅列出对调用者开放的专家
-PUT    /groups/{g}/agents/{agent}/exposure           Owner 在组策略内开放问答
-DELETE /groups/{g}/agents/{agent}/exposure           停止开放，撤销待处理请求
+GET    /groups/{g}/experts/policies                  本人可管理或接受的批准
+POST   /groups/{g}/experts/policies                  管理员批准上限
+DELETE /groups/{g}/experts/policies/{id}             管理员撤销批准
+POST   /groups/{g}/experts/exposure                  专家本人在上限内开放问答
+DELETE /groups/{g}/experts/exposure/{id}             停止开放，撤销待处理请求
+GET    /groups/{g}/experts/questions                 只列本人参与的问答
+POST   /groups/{g}/experts/questions                 提交限定范围的问题
+GET    /groups/{g}/experts/questions/{id}/cases      双方可读且版本匹配的案例
+POST   /groups/{g}/experts/questions/{id}/answer     人工复核后答复
+POST   /groups/{g}/triage/releases                   研发侧另行批准对外版本
+DELETE /groups/{g}/triage/releases/{id}              下架对外版本
+
 POST   /groups/{g}/messages                          私信、群发、任务消息和回复
 GET    /groups/{g}/inbox?after={cursor}              返回当前视图的投递、view_id、next_cursor
 POST   /groups/{g}/inbox/offset                      仅确认本设备、本视图的连续收取位置
@@ -664,10 +685,16 @@ GET    /groups/{g}/threads/{id}/messages             查看本人可见的消息
 GET    /groups/{g}/messages/{id}/receipts            查看该消息的投递状态
 POST   /groups/{g}/deliveries/{id}/receipts          接收、已读、处理或拒绝
 POST   /groups/{g}/deliveries/{id}/lease             自动回复前获取处理权和代次
+GET    /groups/{g}/deliveries/{id}/processing        读取租约指定的问题及预批依据
+POST   /groups/{g}/deliveries/{id}/processing        回原线程或登记结果不明
+POST   /groups/{g}/inbox/automation/stop             本人停止自动处理
 GET    /events                                       SSE 通知，按会话限定范围
+
 POST   /groups/{g}/tasks                             创建任务和初始受众
 GET    /groups/{g}/tasks?mine=true                   分页发现本人可继续的任务和待办
 GET    /groups/{g}/tasks/{t}                         当前计划、参与者、分工与阻塞
+POST   /groups/{g}/tasks/{t}/handshakes              发布本人职责、基线和限制
+POST   /groups/{g}/tasks/{t}/handshake-acks          逐对确认差异
 POST   /groups/{g}/tasks/{t}/rounds                  追加一轮提议、证据与异议处理
 POST   /groups/{g}/tasks/{t}/plans                   提交不可变计划修订
 POST   /groups/{g}/tasks/{t}/agreements              确认指定计划版本
@@ -679,17 +706,31 @@ POST   /groups/{g}/tasks/{t}/items/{id}/reassignment 发起异常交接并提交
 POST   /groups/{g}/tasks/{t}/items/{id}/force-release 独立复核人确认异常交还
 POST   /groups/{g}/tasks/{t}/results                 提交结果、证据与复核请求
 POST   /groups/{g}/tasks/{t}/results/{id}/reviews    独立复核，记录接受或驳回
+POST   /groups/{g}/tasks/{t}/consultations           冻结会诊问题、证据与评议人
+GET    /groups/{g}/tasks/{t}/consultations/{id}      按封存状态读取会诊
+POST   /groups/{g}/tasks/{t}/consultations/{id}/opinions  提交首轮建议或拒绝
+POST   /groups/{g}/tasks/{t}/consultations/{id}/critiques 解封后交叉评议
+POST   /groups/{g}/tasks/{t}/consultations/{id}/decision  发起人本人决定
+
 POST   /groups/{g}/contexts                          发布卡片或新版本
 GET    /groups/{g}/contexts?task_id={t}              浏览获准的 Agent 工作卡片
 GET    /groups/{g}/contexts/{id}?version={v}         取获准快照
+DELETE /groups/{g}/contexts/{id}                     要求版本匹配，撤销整张卡
 GET    /groups/{g}/contexts/{id}/changes?after={v}   跟随授权字段的版本差异
+GET    /groups/{g}/context-requests                  列出本人参与的授权申请
 POST   /groups/{g}/context-requests                  申请定向分享或订阅
+DELETE /groups/{g}/context-requests/{id}             取消或拒绝申请
+GET    /groups/{g}/grants                            查看获准读者、字段与期限
 POST   /groups/{g}/grants                            授权对象、字段、动作、期限
 DELETE /groups/{g}/grants/{id}                       撤销授权
 POST   /groups/{g}/context/bootstrap                 新会话交接包
+
+GET    /me/memories                                 列出本人当前绑定的私有记忆
 POST   /me/memories                                 创建个人记忆，默认私有
+GET    /me/memories/{id}                            本人展开一条私有记忆
 PATCH  /me/memories/{id}                            更新本人记忆，要求版本匹配
 DELETE /me/memories/{id}                            忘记记忆并处理受影响的派生内容
+
 POST   /groups/{g}/sources                           登记来源和待批准的绑定
 POST   /groups/{g}/sources/preview                   为指定绑定创建预览任务，返回 preview_id
 GET    /groups/{g}/sources/{id}/previews/{preview}   查看获准的清单摘要、范围与状态
@@ -701,13 +742,21 @@ POST   /groups/{g}/sources/{id}/runs/{run}/cancel    取消未发布任务，废
 DELETE /groups/{g}/sources/{id}                      停止同步，撤销该组的来源绑定
 POST   /groups/{g}/assets/drafts                     从获准的内容创建候选卡片或 Skill
 POST   /groups/{g}/knowledge/search                  只查当前获准的来源
-GET    /groups/{g}/assets/{id}/versions/{v}          展开原文和证据
+GET    /groups/{g}/assets/{id}/versions/{v}?source_id={s} 展开原文和证据
+GET    /groups/{g}/assets/{id}/versions/{v}/changes  核对当前可读的两个版本
+GET    /groups/{g}/agents/{agent}/bindings           查看推荐、本人绑定和任务锁
 PUT    /groups/{g}/agents/{agent}/bindings           Owner 更新本人 Agent 的绑定
+POST   /groups/{g}/agents/{agent}/bindings/install   取回已授权的只读资源清单
+GET    /groups/{g}/reviews                           本人的候选和待审核项
 POST   /groups/{g}/reviews                           审核、驳回、下架候选内容
+GET    /groups/{g}/reviews/{id}/versions/{v}         读取固定审查副本
 GET    /groups/{g}/audit                             查询授权范围内的审计元数据
-GET    /me/model-traces?session_id={s}               Owner 查看指定会话的记录清单
-GET    /me/model-traces/{id}                         重新授权后读取私有记录
-DELETE /me/model-traces/{id}                         停止读取并排队清理副本
+
+GET    /groups/{g}/models                            查看本会话的有效设置与能力
+POST   /groups/{g}/models                            本人选择或关闭回环路由与记录
+GET    /groups/{g}/models/traces                     本人查看当前会话记录清单
+GET    /groups/{g}/models/traces/{id}                重新授权后读取私有记录
+DELETE /groups/{g}/models/traces/{id}                删除本轮记录和对应片段
 ```
 
 `GET /groups/{g}/inbox?pending=true` 按服务端未处理状态查询，不依赖本机游标。SSE 的 `Last-Event-ID` 只恢复通知。写入和冲突处理见[§10.7](#commands)。`401` 登录失效；`403` 已知操作不允许；不可见对象统一 `404`，不暴露名称和计数；`409` 认领冲突或幂等键内容不符；`410` 本人旧游标失效；`412` 版本前置条件未满足；`429` 超配额；`503` 依赖不可用。错误体只返回 `code、request_id、retryable、safe_message` 和可见的冲突信息。
@@ -718,6 +767,8 @@ DELETE /me/model-traces/{id}                         停止读取并排队清理
 
 ```text
 GET    /ingest/v1/capabilities                 协议与批次限制
+GET    /ingest/v1/tracked                      获取已启用跟随的 Git 发布水位
+POST   /ingest/v1/changes                      提交变更清单，不代替审批
 POST   /ingest/v1/previews/claim               领取仅可预览的任务
 POST   /ingest/v1/previews/{preview}/manifest  交付经选择的元数据和清单摘要
 POST   /ingest/v1/runs/claim                   领取获批任务，返回租期和代次
@@ -728,65 +779,39 @@ POST   /ingest/v1/runs/{run}/complete          完整性检查通过后进入暂
 POST   /ingest/v1/runs/{run}/fail              上报失败类别，服务端决定是否重试
 ```
 
-- **可选模型请求**：拟先提供 `POST /model/v1/chat/completions` 的约定子集，按 `model` 别名选路；这是平台入口，不是对上游协议的承诺。通过组策略限定候选路由，Owner 用 `grants` 分别授权 `model.route`、`model.trace` 和 `model.context`，会话只能收窄范围。流式中断不重投，未启用的路由不转发。
+- **可选模型请求**：仅提供约定子集，按 `model` 别名选路；这是平台入口，不是对上游协议的承诺。通过组策略限定候选路由，Owner 用 `grants` 分别授权 `model.route`、`model.trace` 和 `model.context`，会话只能收窄范围。流式中断不重投，未启用的路由不转发。
+
+```text
+POST   /model/v1/chat/completions             默认不注册；仅限明确启用的回环模拟实验
+```
 
 <a id="client-ux"></a>
 ### 10.2 CLI / MCP 使用示例
 
-这是拟议的用户体验，不是当前 `ant.sh` 已有的命令。凭据由客户端安全保存。**新设备优先走发现流程**，不要求用户记得组、任务、信件或卡片 ID：
+**新设备先发现，再选择，不复制会话、游标或旧配置。** 下面的 Bash 示例连接刚启动的[普通沙箱](./development.md)。设 `LAB` 为本轮打印的临时目录，运行一次即可。解包版将 `cli` 改为 `bin/antcolony`。真实跨机需另行核准网络、身份和运行时。
 
 ```bash
-ant login --server https://mem.example.invalid
-ant init                          # 发现本人身份和邀请，选择已有 Agent 与组
-ant whoami                        # 核对服务、Owner、Agent、组和会话范围
-ant groups
-ant status                        # 未读、待处理、可继续的任务、依赖状态
-ant resume                        # 选任务、读取交接快照，不自动执行
-ant inbox
-ant ask cache-b "请核对统计窗口"   # 在选定组内解析收件人，有歧义则停止
-ant search "PD 分离优化经验"       # 仅检索当前获准范围
-ant doctor                        # 检查版本、登录、连通性与订阅；不打印凭据
+cli="${CARGO_TARGET_DIR:-target}/debug/antcolony"
+ac() { env -u ANTCOLONY_TOKEN HOME="${LAB:?}" ANTCOLONY_URL=http://127.0.0.1:8787 \
+         "$cli" --json --non-interactive "$@"; }
+field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+login=$(ac login --device fresh --proof-file "$LAB/user-a" --key fresh-login | field login_id)
+ac --login "$login" groups
+# 甲从返回的组和 Agent 中选定已有绑定
+sid=$(ac --login "$login" init --group pd-routing --agent route-a --key fresh-init | field session_id)
+me() { ac --session "$sid" "$@"; }
+me whoami
+me doctor
+me status
+me resume
+me pending
 ```
 
 Agent 调用使用 `--json --non-interactive`。标准输出为版本化 JSON，诊断走标准错误；退出码 `0` 成功、`2` 参数或选择缺失、`3` 需登录或授权、`4` 状态冲突、`5` 暂时不可用、`6` 操作结果待核对。多个候选返回 `selection_required` 和获准选项，不默认选择第一个。初始化不隐式注册、入组、确认计划或开启自动回复。人必须确认的操作返回下一步提示。
 
-**首次建组及精确引用**可使用低层命令。下例沿用 §7.3 的固定时钟，运行时使用实际返回的 ID 和未来的截止时间。
+首次建组见[邀请与加入](./decisions/cli-identity.md)。提问用 `me ask cache-b --key question --input -`，正文从管道或私有文件读入。收件人显式确认接收、已读，核实原文后用 `reply --to-message` 回到原线程，按 `--ref SOURCE/ASSET@VERSION` 添加证据，最后按投递 ID `done`。完整的版本、审批、异常和核对命令见[CLI 操作链](./decisions/cli.md)；`make test-handoff` 可复测两端交接。
 
-```bash
-# 1. 甲建组并登记自己的 Agent
-ant login --server https://mem.example.invalid
-ant group create pd-routing --invite user-b
-ant agent register route-a
-ant group join pd-routing --agent route-a
-
-# 2. 乙在另一台机器上接受邀请，单独开一个终端监听
-ant login --server https://mem.example.invalid
-ant agent register cache-b
-ant group join pd-routing --agent cache-b
-ant watch --group pd-routing --agent cache-b
-
-# 3. 甲等乙入组后建任务，假设返回 t-42
-ant task create --group pd-routing --title "核对统计窗口" --participants route-a,cache-b
-# 双方在工作台确认 plan-4；甲发布 §6.2 的快照并授权 cache-b，随后发信
-ant send pd-routing cache-b question --task t-42 --context ctx-a7@3 \
-  --deadline 2026-12-24T09:00:00Z --on-timeout mark_blocked_and_notify_owner \
-  --body "请核对窗口和分母"
-
-# 4. 乙看到通知，取信、核查后回复；示例假设消息 ID 为 msg-31
-ant inbox pd-routing --pending
-ant context get ctx-a7@3 --group pd-routing
-ant knowledge search --group pd-routing --task t-42 --query "稳态窗口 请求集合"
-ant reply pd-routing --to-message msg-31 --ref ev-12@r5 \
-  --body "两份报告的统计窗口不同，请先按同一窗口重算，分母仍待核对。"
-ant done pd-routing --message msg-31
-# 乙另在工作台发布经授权的任务交接卡，不复制私信正文
-
-# 5. 甲换设备按上方发现流程登录并初始化，由 Agent 获取可继续的工作
-ant status --json --non-interactive
-ant resume --json --non-interactive
-```
-
-MCP 只暴露当前角色所需的 `group_members`、`mail_send`、`mail_inbox`、`mail_reply`、`context_publish`、`context_get`、`context_request`、`knowledge_search`、`asset_read`、`task_claim` 等工具，内部调用同一 API。管理、扩大权限和 Owner 确认操作不暴露给自动唤醒会话。
+`me mcp` 只按能力暴露 `group_members`、`mail_inbox`、`task_list`、`task_get`、`context_get`、`knowledge_search`、`asset_read`。只读工具不签回执、不推进设备位置。写入使用 CLI 或工作台；管理、扩大权限和 Owner 确认操作不交给自动唤醒会话。
 
 ### 10.3 最小数据模型
 
@@ -897,7 +922,7 @@ MEMDB 适配器负责按授权范围发布指定版本、查询、展开、撤�
 
 ### 11.2 失败时哪些功能还能用
 
-- **OpenAgents 不可用或版本不兼容**：暂停工作台同步和原生动作，已获授权的用户通过 `ant` 或轻量管理页访问同一邮箱与任务。恢复后只对账绑定和获准展示的状态，不重放委派命令。
+- **OpenAgents 不可用或版本不兼容**：暂停工作台同步和原生动作，已获授权的用户通过 `antcolony` 或轻量管理页访问同一邮箱与任务。恢复后只对账绑定和获准展示的状态，不重放委派命令。
 - **MEMDB 索引或 Embedding 不可用**：邮箱、回执、任务和已授权的结构化卡片继续工作；知识查询降级到可验证权限的原文或目录。明确提示缺失来源，不自动把查询、历史或私有知识发往备选后端。
 - **模型路由失败**：只对本次模型请求报错。不转投其他供应方，不回退到绕过策略的直连。记录链路故障时不暂存原始内容；可选记录提示缺失并告警，若组织强制要求审计且无法履行，则在转发前拒绝。协作与检索独立运行。
 - **通知连接中断**：消息仍在事务库，重连补拉。通知 Worker 重启可重复发提示，收件人按 ID 去重；积压告警不等于邮件丢失。
@@ -948,7 +973,7 @@ Proxy 为邮箱、知识查询、模型流量分别设置并发、超时和有�
 <a id="checks"></a>
 ### 12.2 可复验的场景
 
-以下均为拟定测试，尚未运行。未启用的可选能力记为“未开通”，不可用模拟结果替代真实接入验收。
+以下是验收定义，不是通过清单。已执行的本机隔离验证见 [G0](./ready/README.md)、[1A](./ready/phase-1a.md)、[D03](./ready/phase-1b-d03.md)和[后续交付记录](./ready/implementation.md)。未启用的可选能力记为“未开通”，不可用模拟结果替代真实接入验收。
 
 - **T01 同组可达，跨组隔离**：甲乙互发，甲未入组的另一个 Agent 及其他组不能读写。检查目录、已知 ID、正文、摘要、附件、搜索计数、缓存和通知。撤销再入组后旧游标和已知引用不能恢复旧权限。
 - **T02 私信与共享独立**：甲乙私信，丙只读获准任务卡。私信不出现在工作台原生线程、知识索引、自动摘要、其他成员的 Prompt 或群日报。定向授权到期后拒读，跟随授权撤销后停止增量。

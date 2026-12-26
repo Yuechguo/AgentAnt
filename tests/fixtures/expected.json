@@ -1,0 +1,41 @@
+{
+  "deliveries": [["msg-31", "cache-b", 1]],
+  "transaction": {
+    "rolled_back": {"messages": 0, "deliveries": 0, "command_receipts": 0, "audit_events": 0, "event_outbox": 0},
+    "committed": {"messages": 1, "deliveries": 1, "command_receipts": 1, "audit_events": 1, "event_outbox": 1}
+  },
+  "delivery_load": {"messages": 10000, "deliveries": 11000, "attempts": 11000},
+  "default_visibility": "deny",
+  "allow": {
+    "private_message": {"group": "pd-routing", "task": "t-42", "agents": ["route-a", "cache-b"], "epoch": 1, "channel": "body"},
+    "targeted_card": {"group": "pd-routing", "task": "t-42", "agents": ["cache-b"], "epoch": 1, "channel": "context", "expires_at": "2026-12-25T08:00:00Z"},
+    "raw_report": {"group": "local-site", "agents": ["user-b"], "epoch": 1, "channel": "source"},
+    "internal_case": {"group": "local-triage", "agents": ["user-a"], "epoch": 1, "channel": "case"},
+    "model_fragment": {"group": "local-session-1", "agents": ["notes-a"], "epoch": 1, "channel": "private_trace"}
+  },
+  "deny_bindings": [["pd-routing", "review-c"], ["pd-routing", "notes-a"], ["isolated-lab", "route-a"]],
+  "deny_channels": [
+    "directory", "summary", "count", "reference", "attachment", "search", "log", "cache",
+    "notification", "event", "audit", "bootstrap", "native_thread", "index", "prompt", "daily_report"
+  ],
+  "site": {
+    "windows_s": [[0, 600], [60, 600]],
+    "same_request_set_proven": false,
+    "conclusion": "Align the windows first; the denominator still needs verification.",
+    "performance_improvement_supported": false
+  },
+  "git": {
+    "initial": {
+      "commit": "2c759b79398db3b6bbef6b5cb3b98b974c2b7393", "change": "A",
+      "path": "armory/pd/window.md", "snippet": "Rule: Align the measurement windows."
+    },
+    "revised": {
+      "commit": "9ca0771ec9989fed230221919dcc00ecbc2afd9a", "change": "R",
+      "path": "armory/pd/alignment.md", "snippet": "Rule: Align the measurement windows and verify identical request sets."
+    },
+    "deleted": {
+      "commit": "16a9a137c5cb7d802092b49df1d524e86e0e2638", "change": "D",
+      "path": "armory/pd/alignment.md", "snippet": null
+    }
+  }
+}

@@ -1,0 +1,12 @@
+DROP VIEW library_locked;
+DROP VIEW library_bindable;
+DROP VIEW readable_library;
+DROP VIEW library_published;
+DROP VIEW library_live;
+DROP TABLE library_task_locks;
+DROP TABLE library_bindings;
+DROP TABLE library_evidence;
+DROP TABLE library_readers;
+DROP TABLE library_versions;
+DROP TABLE library_assets;
+DROP TABLE library_memories;

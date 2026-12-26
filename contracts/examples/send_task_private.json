@@ -1,0 +1,6 @@
+{
+  "target": { "kind": "agent", "id": "cache-b" },
+  "task_id": "t-42",
+  "type": "question",
+  "body": "Can you independently check the denominator before we compare the reports?"
+}

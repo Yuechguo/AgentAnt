@@ -1,0 +1,368 @@
+paths:
+  /ant/v1/me/session:
+    get:
+      operationId: session_scope
+      responses:
+        '200':
+          description: Identities derived from this Agent session
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [workspace_id, group_id, owner_id, agent_id, membership_epoch, device_id, session_id, view_id, policy_rev]
+                properties:
+                  workspace_id: &id {$ref: '#/components/schemas/Identifier'}
+                  group_id: *id
+                  owner_id: *id
+                  agent_id: *id
+                  membership_epoch: &positive {type: integer, minimum: 1}
+                  device_id: *id
+                  session_id: &uuid {$ref: '#/components/schemas/UUID'}
+                  view_id: *uuid
+                  policy_rev: *positive
+        default: &error {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/audit:
+    get:
+      operationId: own_audit
+      parameters:
+        - &group {$ref: '#/components/parameters/Group'}
+        - &proof {name: X-Owner-Authorization, in: header, required: true, schema: {type: string}, description: Current Owner login as a Bearer proof}
+      responses:
+        '200':
+          description: Last 100 operations in the current membership, metadata only
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [operation, request_id, at]
+                      additionalProperties: false
+                      properties:
+                        operation: *id
+                        request_id: *uuid
+                        at: {type: string, format: date-time}
+        default: *error
+  /ant/v1/groups/{g}/context/bootstrap:
+    post:
+      operationId: bootstrap
+      parameters: [*group, &key {$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task_id]
+              additionalProperties: false
+              properties: {task_id: *id}
+      responses:
+        '200':
+          description: One task snapshot; no delivery acknowledgments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [task_id, task, cards, skills, unread, pending, view_id, event_cursor, policy_rev, knowledge_available]
+                additionalProperties: false
+                properties:
+                  task_id: *id
+                  task: {type: object, required: [task_id]}
+                  view_id: *uuid
+                  policy_rev: *positive
+                  event_cursor: {oneOf: [*uuid, {type: 'null'}]}
+                  unread: &count {type: integer, minimum: 0}
+                  pending: *count
+                  knowledge_available: {type: boolean}
+                  skills: {type: array, items: {type: object}}
+                  cards:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      required: [id, version, card]
+                      properties: {id: *id, version: *positive, card: {type: object}}
+        default: *error
+  /ant/v1/groups/{g}/sources:
+    get:
+      operationId: list_sources
+      parameters: [*group]
+      responses:
+        '200':
+          description: Bound sources visible to this reader or their source Owner
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sources]
+                properties:
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [source_id, mode, binding_id, version, available]
+                      properties:
+                        source_id: *id
+                        binding_id: *uuid
+                        mode: {enum: [summary, snapshot]}
+                        available: {type: boolean}
+                        version: &version {oneOf: [*id, {type: 'null'}]}
+                        follow_changes: {type: boolean}
+                        pending_preview: *uuid
+        default: *error
+    post:
+      operationId: register_source
+      parameters: [*group, *key, *proof]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source_id, readers]
+              properties:
+                source_id: *id
+                readers: &readers {type: array, minItems: 1, maxItems: 100, uniqueItems: true, items: *id}
+                task_id: *id
+                follow_changes:
+                  type: boolean
+                  default: false
+                  description: Git only. Allow metadata proposals and immediate retirement of deleted items, never automatic publication.
+      responses:
+        '200':
+          description: Immutable audience registered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source_id, binding_id]
+                properties: {source_id: *id, binding_id: *uuid}
+        default: *error
+  /ant/v1/groups/{g}/sources/preview:
+    post:
+      operationId: preview_source
+      parameters: [*group, *key, *proof]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_id]
+              additionalProperties: false
+              properties: {source_id: *id}
+      responses: &preview_result
+        '200':
+          description: A new preview generation; no bytes transferred
+          content:
+            application/json:
+              schema: {type: object, required: [preview_id], properties: {preview_id: *uuid}}
+        default: *error
+  /ant/v1/groups/{g}/sources/{id}/previews/{preview}:
+    get:
+      operationId: inspect_preview
+      parameters:
+        - *group
+        - &object {name: id, in: path, required: true, schema: *id}
+        - {name: preview, in: path, required: true, schema: *uuid}
+        - *proof
+      responses:
+        '200':
+          description: Selected metadata; never original text
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preview_id, policy_rev, state, manifest_digest, source_revision, readers, selected]
+                additionalProperties: false
+                properties:
+                  preview_id: *uuid
+                  policy_rev: *positive
+                  state: {enum: [queued, leased, ready, approved, stale]}
+                  manifest_digest: {oneOf: [&digest {type: string, pattern: '^[a-f0-9]{64}$'}, {type: 'null'}]}
+                  source_revision: *version
+                  readers: *readers
+                  selected:
+                    type: array
+                    maxItems: 128
+                    items:
+                      type: object
+                      required: [asset_id, digest, kind, locator, size_bytes]
+                      additionalProperties: false
+                      properties:
+                        asset_id: *id
+                        digest: *digest
+                        kind: &kind {enum: [method, counterexample, skill, summary]}
+                        locator: &locator {type: string, minLength: 1, maxLength: 256}
+                        size_bytes: *positive
+        default: *error
+  /ant/v1/groups/{g}/sources/{id}/approvals:
+    post:
+      operationId: approve_source
+      parameters: [*group, *object, *key, *proof]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preview_id, manifest_digest, readers, ttl_seconds]
+              additionalProperties: false
+              properties:
+                preview_id: *uuid
+                manifest_digest: *digest
+                readers: *readers
+                ttl_seconds: {type: integer, minimum: 1, maximum: 86400}
+      responses:
+        '200':
+          description: Enqueued a run pinned to one manifest
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source_id, run_id]
+                properties: {source_id: *id, run_id: *uuid}
+        default: *error
+  /ant/v1/groups/{g}/sources/{id}/sync:
+    post:
+      operationId: sync_source
+      parameters: [*group, *object, *key, *proof]
+      requestBody: &empty
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses: *preview_result
+  /ant/v1/groups/{g}/sources/{id}/runs/{run}:
+    get:
+      operationId: source_run
+      parameters: [*group, *object, &run {name: run, in: path, required: true, schema: *uuid}, *proof]
+      responses:
+        '200':
+          description: Current durable ledger
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, state, version, last_failure, received, missing]
+                properties:
+                  run_id: *uuid
+                  state: {enum: [queued, uploading, staged, indexing, published, cancelled, failed, needs_review]}
+                  version: *id
+                  last_failure: {type: [string, 'null']}
+                  missing: {type: array, items: *count}
+                  received:
+                    type: array
+                    items:
+                      type: object
+                      required: [batch_no, digest]
+                      properties: {batch_no: *count, digest: *digest}
+        default: *error
+  /ant/v1/groups/{g}/sources/{id}/runs/{run}/cancel:
+    post:
+      operationId: cancel_run
+      parameters: [*group, *object, *run, *key, *proof]
+      requestBody: *empty
+      responses:
+        '200':
+          description: Revoked a pending execution
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, state]
+                properties: {run_id: *uuid, state: {const: cancelled}}
+        default: *error
+  /ant/v1/groups/{g}/sources/{id}:
+    delete:
+      operationId: withdraw_source
+      parameters: [*group, *object, *key, *proof]
+      responses:
+        '200':
+          description: Old references stop resolving before asynchronous cleanup
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [binding_id, source_id, state]
+                properties: {binding_id: *uuid, source_id: *id, state: {const: withdrawn}}
+        default: *error
+  /ant/v1/groups/{g}/knowledge/search:
+    post:
+      operationId: knowledge_search
+      parameters: [*group, *key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              additionalProperties: false
+              properties:
+                query: {type: string, minLength: 1, maxLength: 256}
+                task_id: *id
+                source_id: *id
+                limit: {type: integer, minimum: 1, maximum: 50}
+      responses:
+        '200':
+          description: Currently authorized matches only
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hits, degraded]
+                properties:
+                  degraded: {type: boolean}
+                  hits:
+                    type: array
+                    items:
+                      type: object
+                      required: [source_id, asset_id, version, kind, digest, locator, snippet]
+                      additionalProperties: false
+                      properties:
+                        source_id: *id
+                        asset_id: *id
+                        version: *id
+                        kind: *kind
+                        digest: *digest
+                        locator: *locator
+                        snippet: {type: string, maxLength: 300}
+        default: *error
+  /ant/v1/groups/{g}/assets/{id}/versions/{v}:
+    get:
+      operationId: expand_asset
+      parameters:
+        - *group
+        - *object
+        - {name: v, in: path, required: true, schema: *id}
+        - {name: source_id, in: query, required: true, schema: *id}
+        - {name: task_id, in: query, schema: *id}
+      responses:
+        '200':
+          description: One live, immutable pin
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source_id, asset_id, version, kind, digest, locator, body]
+                additionalProperties: false
+                properties:
+                  source_id: *id
+                  asset_id: *id
+                  version: *id
+                  kind: *kind
+                  digest: *digest
+                  locator: *locator
+                  body: {type: string, minLength: 1}
+        default: *error
+components:
+  schemas: {}

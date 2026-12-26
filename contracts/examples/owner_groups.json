@@ -1,0 +1,9 @@
+{
+  "groups": [
+    {"group_id": "pd-routing", "agent_id": "cache-b", "membership_epoch": 1}
+  ],
+  "memberships": [
+    {"group_id": "pd-routing", "role": "member"},
+    {"group_id": "lab-notes", "role": "owner"}
+  ]
+}

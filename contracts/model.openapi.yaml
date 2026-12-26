@@ -1,0 +1,193 @@
+openapi: 3.1.0
+info:
+  title: AntColony optional model gateway (synthetic loopback only)
+  version: 0.1.0
+  description: |
+    404 by default. No real backend is enabled. A fixed server-side loopback mock,
+    an approved ordinary session and its Owner's explicit grants are all required.
+    Configure the current session at /ant/v1/groups/{g}/models. This is a narrow
+    Chat Completions subset, not a protocol assumption about A or Token Factory.
+x-enabled: false
+security:
+  - agentSession: []
+    ownerLogin: []
+paths:
+  /model/v1/chat/completions:
+    post:
+      operationId: model_chat_completion
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Single use. A duplicate is rejected, never replayed. Never retry an uncertain dispatch.
+          schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChatRequest'}
+            example:
+              model: openai-mock
+              stream: true
+              max_tokens: 32
+              messages: [{role: user, content: 'lab: compare window_ms=60000'}]
+              context: {excerpt: window_ms=60000}
+      responses:
+        '200':
+          description: |
+            JSON for stream=false. Otherwise SSE data lines of ChatChunk, then
+            [DONE] only on complete success. EOF before [DONE] is an interruption,
+            not permission to retry. Missing usage is unknown, not zero.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatCompletion'}
+            text/event-stream:
+              schema: {type: string}
+              example: |
+                data: {"id":"c64441dd-78d9-489c-96d8-da48409704ee","object":"chat.completion.chunk","model":"openai-mock","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}],"usage":null}
+
+                data: {"id":"c64441dd-78d9-489c-96d8-da48409704ee","object":"chat.completion.chunk","model":"openai-mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}
+
+                data: {"id":"c64441dd-78d9-489c-96d8-da48409704ee","object":"chat.completion.chunk","model":"openai-mock","choices":[],"usage":{"prompt_tokens":6,"completion_tokens":1,"total_tokens":7}}
+
+                data: [DONE]
+
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    agentSession: {type: http, scheme: bearer}
+    ownerLogin:
+      type: apiKey
+      in: header
+      name: X-Owner-Authorization
+      description: Bearer followed by the current Owner login token, not the Agent token.
+  responses:
+    Error:
+      description: Safe error only. Never replay a model call, even on a transport or service error.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, request_id, retryable, safe_message]
+      properties:
+        code: {type: string}
+        request_id: {type: string, format: uuid}
+        retryable: {type: boolean}
+        safe_message: {type: string}
+    Identifier: {type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$'}
+    ChatRequest:
+      type: object
+      additionalProperties: false
+      required: [model, messages]
+      properties:
+        model: {const: openai-mock}
+        stream: {type: boolean, default: false}
+        max_tokens: {type: integer, minimum: 1, maximum: 512, default: 64}
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, content]
+            properties:
+              role: {const: user}
+              content:
+                type: string
+                pattern: '^lab:(?!.*[\x00-\x1f\x7f-\x9f\u2028\u2029]).*\S'
+                minLength: 5
+                maxLength: 4096
+                description: Only one synthetic visible line, up to 4096 UTF-8 bytes.
+        capture:
+          enum: ['off', trace, trace_context]
+          description: Optional per-call ceiling. Never raises session, Owner, source or group limits.
+        context:
+          type: object
+          additionalProperties: false
+          required: [excerpt]
+          description: |
+            Private capture hint, never sent as a field to the mock. Only an exact visible
+            token window_ms=N, build=N or sample=N (1 to 8 digits) can yield a redacted
+            label. No free text is stored. An asset requires separate model approval plus
+            current access to that exact publication, even for forwarding without capture.
+          properties:
+            excerpt: {type: string, maxLength: 256}
+            asset:
+              type: object
+              additionalProperties: false
+              required: [source_id, asset_id, version]
+              properties:
+                source_id: {$ref: '#/components/schemas/Identifier'}
+                asset_id: {$ref: '#/components/schemas/Identifier'}
+                version: {$ref: '#/components/schemas/Identifier'}
+    Usage:
+      oneOf:
+        - type: 'null'
+        - type: object
+          additionalProperties: false
+          required: [prompt_tokens, completion_tokens, total_tokens]
+          properties:
+            prompt_tokens: {type: integer, minimum: 0}
+            completion_tokens: {type: integer, minimum: 0}
+            total_tokens: {type: integer, minimum: 0}
+    ChatCompletion:
+      type: object
+      additionalProperties: false
+      required: [id, model, object, choices, usage]
+      properties:
+        id: {type: string, format: uuid}
+        model: {const: openai-mock}
+        object: {const: chat.completion}
+        usage: {$ref: '#/components/schemas/Usage'}
+        choices:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [index, message, finish_reason]
+            properties:
+              index: {const: 0}
+              finish_reason: {enum: [stop, length]}
+              message:
+                type: object
+                additionalProperties: false
+                required: [role, content]
+                properties:
+                  role: {const: assistant}
+                  content: {type: string}
+    ChatChunk:
+      type: object
+      additionalProperties: false
+      required: [id, model, object, choices, usage]
+      properties:
+        id: {type: string, format: uuid}
+        model: {const: openai-mock}
+        object: {const: chat.completion.chunk}
+        usage: {$ref: '#/components/schemas/Usage'}
+        choices:
+          type: array
+          maxItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [index, delta, finish_reason]
+            properties:
+              index: {const: 0}
+              finish_reason: {enum: [null, stop, length]}
+              delta:
+                type: object
+                additionalProperties: false
+                properties:
+                  role: {const: assistant}
+                  content: {type: string}

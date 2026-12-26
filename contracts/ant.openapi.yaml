@@ -1,0 +1,979 @@
+openapi: 3.1.0
+info:
+  title: AntColony collaboration API (isolated draft)
+  version: 0.1.0
+  description: |
+    Synthetic identities and data only. Identifiers select targets, not permissions.
+    Clients may ignore new optional fields. Never automatically replay a write.
+    Use the original Idempotency-Key to resolve uncertain commands. Owner commands
+    are keyed by Owner and action, agent commands by their original scope and target.
+    Login and logout cannot be resolved. Credentials are never returned on replay,
+    in a resolution or in an error. Never send credentials over non-loopback plaintext HTTP.
+    An operation requiring Owner confirmation also needs X-Owner-Authorization:
+    Bearer <login> for that Agent's Owner, in addition to its Agent session.
+    Discover features before use. Availability is not an authorization or an opt-in.
+    For the complete API including contracts/parts, run:
+    python3 -B tests/contracts/check.py --bundle ant
+servers:
+  - url: http://127.0.0.1:8787
+security:
+  - syntheticBearer: []
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      security: []
+      responses:
+        '200':
+          description: Live
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: {status: {const: ok}}
+  /readyz:
+    get:
+      operationId: readyz
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: {status: {const: ready}}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/capabilities:
+    get:
+      operationId: capabilities
+      security: []
+      responses:
+        '200':
+          description: Public protocol discovery
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Capabilities'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/logins:
+    post:
+      operationId: login
+      summary: Exchange a provisioned synthetic user proof for an Owner login
+      security: [{syntheticProof: []}]
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Login'}
+      responses:
+        '201':
+          description: First response includes the login token. Same-key replay returns identical metadata only.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/LoggedIn'}
+                  - {$ref: '#/components/schemas/LoginReceipt'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/logins/{id}:
+    delete:
+      operationId: logout
+      summary: Revoke the login and all agent sessions it issued
+      security: [{ownerBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CredentialId'}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: Login revoked
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoggedOut'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/me/agents:
+    get:
+      operationId: my_agents
+      security: [{ownerBearer: []}]
+      responses:
+        '200':
+          description: Agents registered by this Owner
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MyAgents'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/me/groups:
+    get:
+      operationId: groups
+      security: [{ownerBearer: []}, {syntheticBearer: []}]
+      responses:
+        '200':
+          description: Owner login returns bindings and memberships. An agent session returns only its binding.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/OwnerGroups'}
+                  - {$ref: '#/components/schemas/SessionGroups'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/me/invitations:
+    get:
+      operationId: my_invitations
+      security: [{ownerBearer: []}]
+      responses:
+        '200':
+          description: Invitations addressed to this Owner
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MyInvitations'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/agents:
+    post:
+      operationId: register_agent
+      security: [{ownerBearer: []}]
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterAgent'}
+      responses:
+        '201':
+          description: Agent registered to this Owner
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Registered'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups:
+    post:
+      operationId: create_group
+      security: [{ownerBearer: []}]
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateGroup'}
+      responses:
+        '201':
+          description: Group created; no agent is joined automatically
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Created'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/invitations:
+    post:
+      operationId: invite
+      security: [{ownerBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Invite'}
+      responses:
+        '201':
+          description: Invitation issued to the selected user
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invited'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/join:
+    post:
+      operationId: join
+      description: |
+        A first-time member must supply their own invitation for this group.
+        Existing members, including the group owner, may omit it. Null is equivalent to omission.
+      security: [{ownerBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Join'}
+      responses:
+        '201':
+          description: Agent joined at the returned membership epoch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Joined'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/sessions:
+    post:
+      operationId: issue_session
+      security: [{ownerBearer: []}]
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueSession'}
+      responses:
+        '201':
+          description: First response includes the agent token. Same-key replay returns identical metadata only.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/Issued'}
+                  - {$ref: '#/components/schemas/SessionReceipt'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/sessions/{id}:
+    delete:
+      operationId: revoke_session
+      security: [{ownerBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/CredentialId'}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: Agent session revoked
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revoked'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/members/{user}:
+    delete:
+      operationId: remove_member
+      security: [{ownerBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: user, in: path, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: User removed from this group
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Removed'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/agents/{agent}:
+    delete:
+      operationId: disable_agent
+      security: [{ownerBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: agent, in: path, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: Agent disabled in this group
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Disabled'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/members:
+    get:
+      operationId: members
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+      responses:
+        '200':
+          description: Visible agents in this group
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      required: [agent_id]
+                      properties: {agent_id: {$ref: '#/components/schemas/Identifier'}}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/messages:
+    post:
+      operationId: send_message
+      summary: Send to one agent, a task's participants or the current group
+      description: |
+        For group, target.id must equal {g} and task_id must be absent or null.
+        For task, target.id selects a task in {g}; a non-null task_id must match it.
+        For agent, target.id selects one agent in {g}. An optional task_id scopes
+        the message to a task in {g} but it remains private to the two agents.
+        Null task_id, thread_id and reply_to are equivalent to omission.
+
+        With pinned_references, asset_refs and context_refs identify exact versions
+        for all readers, not grants or inline content. Omit unused lists or send [].
+        At most 16 references in total; no duplicates. Nonempty context_refs require
+        a task target or an explicit task_id. Never drop a pin to retry a rejected send.
+
+        Without thread_id or reply_to the proxy creates a thread and freezes its
+        audience by agent and membership epoch. New or rejoined members cannot
+        inherit it. Use thread_id to continue without widening that audience.
+        A reply_to identifies a visible parent: reply privately to its sender or
+        within its original group or task audience. A private parent cannot be
+        quoted to the group or task. If both IDs are supplied, the parent must
+        belong to that thread. Replies inherit any task restriction. Task
+        discussion grants are independent of permission to claim work.
+
+        Group and task sends exclude the sender. Direct self-send and audiences
+        of more than 100 recipients return 400; never split or truncate a send.
+        Recheck authorization for every selected recipient. An empty audience
+        or an unauthorized or invisible target, thread or parent returns 404.
+        Reject the entire send if any selected target is invalid. Reusing the
+        same Idempotency-Key with different content returns 409.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SendMessage'}
+      responses:
+        '201':
+          description: |
+            All deliveries committed, not necessarily received or read.
+            An authorized same-key replay returns the original message_id and
+            thread_id without creating new deliveries.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Accepted'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/inbox:
+    get:
+      operationId: inbox
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - name: after
+          in: query
+          description: Use next_cursor from the same view and filters, never seq or an SSE event ID.
+          schema: {$ref: '#/components/schemas/UUID'}
+        - name: pending
+          in: query
+          description: When true, select queued, received and read deliveries independently of the device offset.
+          schema: {type: boolean}
+        - name: task_id
+          in: query
+          description: Restrict the page to mail visible in this task.
+          schema: {$ref: '#/components/schemas/Identifier'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 50}
+        - name: wait_ms
+          in: query
+          description: Bounded wait for a nonempty page.
+          schema: {type: integer, minimum: 0, maximum: 3000, default: 0}
+      responses:
+        '200':
+          description: |
+            Reading an authorized page does not acknowledge messages. A delivery's
+            optional target is the original address, never a list of recipients.
+            A task_id on private mail does not give the task audience access.
+            Without optional parameters other than after, the original v1 read
+            cursor still works. For filtered pages, reuse the issued next_cursor
+            on this device in the same view. Use offset_cursor for an explicit
+            offset confirmation. It can be non-null on the final page.
+            Older pages can omit state, references, offset_cursor and position;
+            missing metadata is not an acknowledgement.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Inbox'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/events:
+    get:
+      operationId: events
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          description: Last processed notification, independent of any inbox cursor.
+          schema: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: |
+            SSE id equals data.event_id. Each data payload is one Event, never a message body.
+            On an unknown event type or schema version, stop and resynchronize.
+            A stale cursor before streaming returns 410. After the stream starts the server
+            can send a terminal ": resync_required" comment to request rebuilding the view,
+            or ": draining" to request reconnecting from the last processed event.
+            These controls and their retry fields have no data or id and never advance a cursor.
+          content:
+            text/event-stream:
+              schema: {type: string}
+              x-event-schema: {$ref: '#/components/schemas/Event'}
+              example: |+
+                id: 2e831a8d-ca53-4758-bfa3-47a3d52fe58c
+                data: {"event_id":"2e831a8d-ca53-4758-bfa3-47a3d52fe58c","type":"inbox.updated","schema_version":1,"position":1}
+
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/tasks/{t}/items/{id}/claim:
+    post:
+      operationId: claim_item
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: t, in: path, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Claim'}
+      responses:
+        '200':
+          description: Claim committed at the returned version and assignment epoch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Claimed'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/operations/resolve:
+    post:
+      operationId: resolve
+      summary: Read-only lookup using the original Idempotency-Key
+      description: |
+        Agent sessions resolve send_message by group_id alone, even for task-scoped
+        messages. For claim_item also supply the original task_id and item_id.
+        Owner logins resolve only their own action, with no target fields. Login and
+        logout are not resolvable. A committed result is the corresponding action's
+        receipt, never a credential or proof of current authorization.
+
+        For operation=action use the Agent session, original key, group_id, exact action
+        name and canonical target. This lookup returns only status, never result.
+        To obtain a receipt, an authorized caller may repeat the original request
+        with the original key and identical input within the retry window.
+      security: [{ownerBearer: []}, {syntheticBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Operation'}
+      responses:
+        '200':
+          description: |
+            Committed with a receipt for send_message, claim_item or owner; committed
+            without a receipt for action. Unknown is not proof of non-execution.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {$ref: '#/components/schemas/Resolution'}
+                  - {$ref: '#/components/schemas/ActionResolution'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    syntheticProof:
+      type: http
+      scheme: bearer
+      description: Pre-provisioned synthetic user proof for login only.
+    ownerBearer:
+      type: http
+      scheme: bearer
+      description: Owner login token. Cannot authorize agent commands.
+    syntheticBearer:
+      type: http
+      scheme: bearer
+      description: Isolated agent session token. Cannot authorize Owner commands.
+  parameters:
+    Group:
+      name: g
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Identifier'}
+    CredentialId:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
+    Key:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+  responses:
+    Error:
+      description: |
+        Request failed (including 401 or 403). A 409 conflict requires reconciliation;
+        a 429 limited or 503 unavailable includes Retry-After. The retryable flag
+        does not authorize blind write replay.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Identifier: {type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$'}
+    UUID: {type: string, format: uuid}
+    NullableUUID: {type: [string, 'null'], format: uuid}
+    AssetRef:
+      type: object
+      additionalProperties: false
+      required: [source_id, asset_id, version]
+      properties:
+        source_id: {$ref: '#/components/schemas/Identifier'}
+        asset_id: {$ref: '#/components/schemas/Identifier'}
+        version: {$ref: '#/components/schemas/Identifier'}
+    Capabilities:
+      type: object
+      required: [api_version, min_client_version, event_schema_versions, features]
+      properties:
+        api_version: {const: '1'}
+        min_client_version: {type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$', examples: ['0.1.0']}
+        event_schema_versions: {type: array, items: {type: integer, minimum: 1}, uniqueItems: true, examples: [[1]]}
+        features:
+          type: array
+          uniqueItems: true
+          items: {type: string, minLength: 1}
+          examples:
+            - [direct_messages, inbox, claim, resolve, events, identity,
+               group_messages, task_messages, message_threads,
+               receipts, tasks, knowledge, contexts, bootstrap, library,
+               experts, model_controls, pinned_references, audit]
+    UnixSeconds:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Seconds since the Unix epoch
+    MembershipEpoch: {type: integer, minimum: 1}
+    OneTimeToken:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: Returned only on initial issuance. Examples use non-credential placeholders.
+    Login:
+      type: object
+      additionalProperties: false
+      required: [device_id]
+      properties:
+        device_id: {$ref: '#/components/schemas/Identifier'}
+    LoginMetadata:
+      type: object
+      required: [status, workspace_id, owner_id, device_id, login_id, expires_at]
+      properties:
+        status: {const: logged_in}
+        workspace_id: {$ref: '#/components/schemas/Identifier'}
+        owner_id: {$ref: '#/components/schemas/Identifier'}
+        device_id: {$ref: '#/components/schemas/Identifier'}
+        login_id: {$ref: '#/components/schemas/UUID'}
+        expires_at: {$ref: '#/components/schemas/UnixSeconds'}
+    LoggedIn:
+      description: First login response only
+      unevaluatedProperties: false
+      allOf:
+        - {$ref: '#/components/schemas/LoginMetadata'}
+        - {$ref: '#/components/schemas/OneTimeToken'}
+    LoginReceipt:
+      description: Token-free login replay
+      unevaluatedProperties: false
+      allOf:
+        - {$ref: '#/components/schemas/LoginMetadata'}
+    LoggedOut:
+      type: object
+      additionalProperties: false
+      required: [status, login_id]
+      properties:
+        status: {const: logged_out}
+        login_id: {$ref: '#/components/schemas/UUID'}
+    MyAgents:
+      type: object
+      additionalProperties: false
+      required: [agents]
+      properties:
+        agents:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent_id]
+            properties:
+              agent_id: {$ref: '#/components/schemas/Identifier'}
+    GroupBindings:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required: [group_id, agent_id, membership_epoch]
+        properties:
+          group_id: {$ref: '#/components/schemas/Identifier'}
+          agent_id: {$ref: '#/components/schemas/Identifier'}
+          membership_epoch: {$ref: '#/components/schemas/MembershipEpoch'}
+    SessionGroups:
+      type: object
+      additionalProperties: false
+      required: [groups]
+      properties:
+        groups: {$ref: '#/components/schemas/GroupBindings'}
+    OwnerGroups:
+      type: object
+      additionalProperties: false
+      required: [groups, memberships]
+      properties:
+        groups: {$ref: '#/components/schemas/GroupBindings'}
+        memberships:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [group_id, role]
+            properties:
+              group_id: {$ref: '#/components/schemas/Identifier'}
+              role: {enum: [owner, member]}
+    MyInvitations:
+      type: object
+      additionalProperties: false
+      required: [invitations]
+      properties:
+        invitations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [invitation_id, group_id, invited_by]
+            properties:
+              invitation_id: {$ref: '#/components/schemas/UUID'}
+              group_id: {$ref: '#/components/schemas/Identifier'}
+              invited_by: {$ref: '#/components/schemas/Identifier'}
+    RegisterAgent:
+      type: object
+      additionalProperties: false
+      required: [agent_id]
+      properties:
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+    Registered:
+      type: object
+      additionalProperties: false
+      required: [status, agent_id]
+      properties:
+        status: {const: registered}
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+    CreateGroup:
+      type: object
+      additionalProperties: false
+      required: [group_id]
+      properties:
+        group_id: {$ref: '#/components/schemas/Identifier'}
+    Created:
+      type: object
+      additionalProperties: false
+      required: [status, group_id]
+      properties:
+        status: {const: created}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+    Invite:
+      type: object
+      additionalProperties: false
+      required: [user_id]
+      properties:
+        user_id: {$ref: '#/components/schemas/Identifier'}
+    Invited:
+      type: object
+      additionalProperties: false
+      required: [status, group_id, user_id, invitation_id]
+      properties:
+        status: {const: invited}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        user_id: {$ref: '#/components/schemas/Identifier'}
+        invitation_id: {$ref: '#/components/schemas/UUID'}
+    Join:
+      type: object
+      additionalProperties: false
+      required: [agent_id]
+      properties:
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+        invitation_id: {$ref: '#/components/schemas/NullableUUID'}
+    Joined:
+      type: object
+      additionalProperties: false
+      required: [status, group_id, agent_id, membership_epoch]
+      properties:
+        status: {const: joined}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+        membership_epoch: {$ref: '#/components/schemas/MembershipEpoch'}
+    IssueSession:
+      type: object
+      additionalProperties: false
+      required: [group_id, agent_id, device_id]
+      properties:
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+        device_id: {$ref: '#/components/schemas/Identifier'}
+    SessionMetadata:
+      type: object
+      required: [status, group_id, agent_id, device_id, membership_epoch, session_id, expires_at]
+      properties:
+        status: {const: issued}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+        device_id: {$ref: '#/components/schemas/Identifier'}
+        membership_epoch: {$ref: '#/components/schemas/MembershipEpoch'}
+        session_id: {$ref: '#/components/schemas/UUID'}
+        expires_at: {$ref: '#/components/schemas/UnixSeconds'}
+    Issued:
+      description: First session response only
+      unevaluatedProperties: false
+      allOf:
+        - {$ref: '#/components/schemas/SessionMetadata'}
+        - {$ref: '#/components/schemas/OneTimeToken'}
+    SessionReceipt:
+      description: Token-free session replay or resolved receipt
+      unevaluatedProperties: false
+      allOf:
+        - {$ref: '#/components/schemas/SessionMetadata'}
+    Revoked:
+      type: object
+      additionalProperties: false
+      required: [status, session_id]
+      properties:
+        status: {const: revoked}
+        session_id: {$ref: '#/components/schemas/UUID'}
+    Removed:
+      type: object
+      additionalProperties: false
+      required: [status, group_id, user_id]
+      properties:
+        status: {const: removed}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        user_id: {$ref: '#/components/schemas/Identifier'}
+    Disabled:
+      type: object
+      additionalProperties: false
+      required: [status, group_id, agent_id]
+      properties:
+        status: {const: disabled}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        agent_id: {$ref: '#/components/schemas/Identifier'}
+    MessageType: {type: string, enum: [info, question, answer, ack, note]}
+    MessageBody:
+      type: string
+      minLength: 1
+      maxLength: 65536
+      pattern: '\S'
+      not: {pattern: '\u0000'}
+      description: Nonblank text without NUL. The service enforces 1 to 65536 UTF-8 bytes after decoding.
+    MessageTarget:
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind: {type: string, enum: [agent, task, group]}
+        id: {$ref: '#/components/schemas/Identifier'}
+    MessageAssetRefs:
+      type: array
+      maxItems: 16
+      uniqueItems: true
+      items: {$ref: '#/components/schemas/AssetRef'}
+    MessageContextRefs:
+      type: array
+      maxItems: 16
+      uniqueItems: true
+      items:
+        type: object
+        additionalProperties: false
+        required: [id, version]
+        properties:
+          id: {$ref: '#/components/schemas/Identifier'}
+          version: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+    SendMessage:
+      type: object
+      additionalProperties: false
+      required: [target, type, body]
+      properties:
+        target: {$ref: '#/components/schemas/MessageTarget'}
+        type: {$ref: '#/components/schemas/MessageType'}
+        body: {$ref: '#/components/schemas/MessageBody'}
+        reply_to: {$ref: '#/components/schemas/NullableUUID'}
+        thread_id: {$ref: '#/components/schemas/NullableUUID'}
+        task_id:
+          oneOf:
+            - {$ref: '#/components/schemas/Identifier'}
+            - {type: 'null'}
+        asset_refs: {$ref: '#/components/schemas/MessageAssetRefs'}
+        context_refs: {$ref: '#/components/schemas/MessageContextRefs'}
+      anyOf:
+        - properties:
+            context_refs: {maxItems: 0}
+        - properties:
+            target: {properties: {kind: {const: task}}}
+        - required: [task_id]
+          properties:
+            task_id: {type: string}
+      if:
+        properties:
+          target: {properties: {kind: {const: group}}}
+      then:
+        properties:
+          task_id: {type: 'null'}
+    Accepted:
+      type: object
+      required: [status, message_id, thread_id]
+      properties:
+        status: {const: accepted}
+        message_id: {$ref: '#/components/schemas/UUID'}
+        thread_id: {$ref: '#/components/schemas/UUID'}
+    Inbox:
+      type: object
+      required: [view_id, next_cursor, deliveries]
+      properties:
+        view_id: {$ref: '#/components/schemas/UUID'}
+        next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+        position:
+          type: integer
+          minimum: 0
+          description: Confirmed device offset in this view, zero for a pending query.
+        offset_cursor:
+          $ref: '#/components/schemas/NullableUUID'
+          description: Page proof for inbox/offset, null on empty and pending pages.
+        deliveries:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [delivery_id, seq, message_id, thread_id, from_agent_id, type, body, reply_to]
+            properties:
+              delivery_id: {$ref: '#/components/schemas/UUID'}
+              seq: {type: integer, minimum: 1}
+              message_id: {$ref: '#/components/schemas/UUID'}
+              thread_id: {$ref: '#/components/schemas/UUID'}
+              from_agent_id: {$ref: '#/components/schemas/Identifier'}
+              target: {$ref: '#/components/schemas/MessageTarget'}
+              task_id: {$ref: '#/components/schemas/Identifier'}
+              type: {$ref: '#/components/schemas/MessageType'}
+              body: {$ref: '#/components/schemas/MessageBody'}
+              reply_to: {$ref: '#/components/schemas/NullableUUID'}
+              state: {type: string, enum: [queued, received, read, done, declined]}
+              asset_refs: {$ref: '#/components/schemas/MessageAssetRefs'}
+              context_refs: {$ref: '#/components/schemas/MessageContextRefs'}
+            anyOf:
+              - properties:
+                  context_refs: {maxItems: 0}
+              - required: [task_id]
+            if:
+              required: [target]
+              properties:
+                target: {properties: {kind: {const: group}}}
+            then:
+              not: {required: [task_id]}
+    Event:
+      type: object
+      additionalProperties: false
+      required: [event_id, type, schema_version, position]
+      properties:
+        event_id: {$ref: '#/components/schemas/UUID'}
+        type: {type: string, enum: [inbox.updated, item.claimed]}
+        schema_version: {const: 1}
+        position: {type: integer, minimum: 1}
+    Claim:
+      type: object
+      additionalProperties: false
+      required: [item_version, plan_rev]
+      properties:
+        item_version: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+        plan_rev: {$ref: '#/components/schemas/Identifier'}
+    Claimed:
+      type: object
+      required: [status, item_id, item_version, assignment_epoch]
+      properties:
+        status: {const: claimed}
+        item_id: {$ref: '#/components/schemas/Identifier'}
+        item_version: {type: integer, minimum: 1}
+        assignment_epoch: {type: integer, minimum: 1}
+    Operation:
+      oneOf:
+        - {$ref: '#/components/schemas/AgentOperation'}
+        - {$ref: '#/components/schemas/OwnerOperation'}
+        - {$ref: '#/components/schemas/ActionOperation'}
+    ActionOperation:
+      type: object
+      additionalProperties: false
+      required: [operation, group_id, action, target]
+      properties:
+        operation: {const: action}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        action: {$ref: '#/components/schemas/Identifier'}
+        target:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          pattern: '^(?!\.{1,2}(?:/|$))[A-Za-z0-9._:-]{1,128}(?:/(?!\.{1,2}(?:/|$))[A-Za-z0-9._:-]{1,128})*$'
+          description: Exact canonical target used for the original command in this group.
+    ActionResolution:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {enum: [committed, unknown]}
+    AgentOperation:
+      type: object
+      unevaluatedProperties: false
+      required: [operation, group_id]
+      properties:
+        group_id: {$ref: '#/components/schemas/Identifier'}
+      oneOf:
+        - properties:
+            operation: {const: send_message}
+        - required: [task_id, item_id]
+          properties:
+            operation: {const: claim_item}
+            task_id: {$ref: '#/components/schemas/Identifier'}
+            item_id: {$ref: '#/components/schemas/Identifier'}
+    OwnerOperation:
+      type: object
+      additionalProperties: false
+      required: [operation, action]
+      properties:
+        operation: {const: owner}
+        action:
+          enum: [register_agent, create_group, invite, join, issue_session, revoke_session, remove_member, disable_agent]
+    OwnerReceipt:
+      oneOf:
+        - {$ref: '#/components/schemas/Registered'}
+        - {$ref: '#/components/schemas/Created'}
+        - {$ref: '#/components/schemas/Invited'}
+        - {$ref: '#/components/schemas/Joined'}
+        - {$ref: '#/components/schemas/SessionReceipt'}
+        - {$ref: '#/components/schemas/Revoked'}
+        - {$ref: '#/components/schemas/Removed'}
+        - {$ref: '#/components/schemas/Disabled'}
+    Resolution:
+      type: object
+      unevaluatedProperties: false
+      required: [status]
+      oneOf:
+        - properties:
+            status: {const: unknown}
+        - required: [result]
+          properties:
+            status: {const: committed}
+            result:
+              unevaluatedProperties: false
+              oneOf:
+                - {$ref: '#/components/schemas/Accepted'}
+                - {$ref: '#/components/schemas/Claimed'}
+                - {$ref: '#/components/schemas/OwnerReceipt'}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, request_id, retryable, safe_message]
+      properties:
+        code:
+          type: string
+          enum: [invalid_request, unauthenticated, forbidden, not_found, idempotency_conflict,
+                 identity_conflict, claim_conflict, conflict, precondition_failed, resync_required,
+                 retry_window_expired, limited, unavailable]
+        request_id: {$ref: '#/components/schemas/UUID'}
+        retryable: {type: boolean}
+        safe_message: {type: string}
+      if:
+        properties:
+          code: {enum: [limited, unavailable]}
+      then:
+        properties:
+          retryable: {const: true}
+      else:
+        properties:
+          retryable: {const: false}

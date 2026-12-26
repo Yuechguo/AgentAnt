@@ -1,0 +1,31 @@
+name: AntColony isolated checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Install local test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 python3-yaml python3-jsonschema
+          npm install --global --ignore-scripts pnpm@10.34.10
+          rustup show active-toolchain
+      - name: Check contracts, Rust, console, temporary databases and unpacked lab
+        run: make PYTHON=/usr/bin/python3 check test-package-lab

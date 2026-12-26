@@ -1,0 +1,22 @@
+[package]
+name = "ant-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ant-application = { path = "../../crates/application" }
+ant-ports = { path = "../../crates/ports" }
+ant-postgres = { path = "../../adapters/postgres" }
+async-stream.workspace = true
+axum.workspace = true
+bytes.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+url.workspace = true
+uuid.workspace = true

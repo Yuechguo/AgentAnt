@@ -1,0 +1,456 @@
+paths:
+  /ant/v1/groups/{g}/experts:
+    get:
+      operationId: expert_directory
+      description: Support session only. Each quota and remaining count belongs to the caller alone.
+      parameters: [{$ref: '#/components/parameters/Group'}]
+      responses:
+        '200':
+          description: Only active services opened to this requester and membership epoch.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [experts]
+                properties:
+                  experts:
+                    type: array
+                    maxItems: 32
+                    items: {$ref: '#/components/schemas/ExpertEntry'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/policies:
+    get:
+      operationId: expert_policies
+      description: Administrators see current approvals; an expert Owner sees only their own.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      responses:
+        '200':
+          description: Authorizations, not questions or usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    maxItems: 32
+                    items: {$ref: '#/components/schemas/ExpertPolicyView'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: approve_expert
+      description: Support administrator approves the maximum scope. This does not open a service.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExpertPolicyInput'}
+      responses:
+        '200':
+          description: Administrative approval receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, policy_id, expires_at]
+                additionalProperties: false
+                properties:
+                  status: {const: approved}
+                  policy_id: {$ref: '#/components/schemas/UUID'}
+                  expires_at: {$ref: '#/components/schemas/ExpertExpiry'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/policies/{id}:
+    delete:
+      operationId: revoke_expert
+      description: Support administrator revokes the entire approval including all openings.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/ExpertObject'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      responses:
+        '200':
+          description: Revocation receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, policy_id]
+                additionalProperties: false
+                properties:
+                  status: {const: revoked}
+                  policy_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/exposure:
+    post:
+      operationId: open_expert
+      description: Expert Owner opts in within a current approval. Opening again does not reset usage.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [policy_id, requesters, quota, ttl_seconds]
+              properties:
+                policy_id: {$ref: '#/components/schemas/UUID'}
+                requesters: {$ref: '#/components/schemas/ExpertRequesters'}
+                quota: {$ref: '#/components/schemas/ExpertQuota'}
+                ttl_seconds: {$ref: '#/components/schemas/ExpertLifetime'}
+      responses:
+        '200':
+          description: New opening, expiring no later than the administrative approval.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, exposure_id, expires_at]
+                additionalProperties: false
+                properties:
+                  status: {const: opened}
+                  exposure_id: {$ref: '#/components/schemas/UUID'}
+                  expires_at: {$ref: '#/components/schemas/ExpertExpiry'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/exposure/{id}:
+    delete:
+      operationId: stop_expert
+      description: Expert Owner stops an opening. Its old questions cannot move to another opening.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/ExpertObject'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      responses:
+        '200':
+          description: Stop receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, exposure_id]
+                additionalProperties: false
+                properties:
+                  status: {const: stopped}
+                  exposure_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/questions:
+    get:
+      operationId: expert_questions
+      description: Newest first, for the two original participants only, with live reauthorization.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: A withdrawn answer contains neither a citation nor derived advice.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [questions, next_cursor]
+                properties:
+                  questions:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/ExpertQuestion'}
+                  next_cursor: {type: [string, 'null'], format: uuid}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: ask_expert
+      description: One opening, one recipient. A follow-up must target an answered question in the same pair.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [exposure_id, question, product_version]
+              properties:
+                exposure_id: {$ref: '#/components/schemas/UUID'}
+                question: {$ref: '#/components/schemas/ExpertPlainText'}
+                product_version: {$ref: '#/components/schemas/Identifier'}
+                reply_to: {type: [string, 'null'], format: uuid}
+      responses:
+        '200':
+          description: Pending review; no question body in the receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, question_id, thread_id]
+                properties:
+                  status: {const: pending}
+                  question_id: {$ref: '#/components/schemas/UUID'}
+                  thread_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/questions/{id}/cases:
+    get:
+      operationId: expert_question_cases
+      description: Expert previews jointly readable candidates. The requester can reopen only a reviewed citation.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/ExpertObject'}
+      responses:
+        '200':
+          description: Public editions for the exact product version; never internal provenance.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [cases]
+                properties:
+                  cases:
+                    type: array
+                    maxItems: 32
+                    items: {$ref: '#/components/schemas/TriagePublicCase'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/experts/questions/{id}/answer:
+    post:
+      operationId: answer_expert
+      description: Explicit expert Owner confirmation of a public revision or a null (needs review) disposition.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/ExpertObject'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewed, evidence]
+              additionalProperties: false
+              properties:
+                reviewed: {const: true}
+                evidence:
+                  oneOf:
+                    - {type: 'null'}
+                    - {$ref: '#/components/schemas/TriageEvidence'}
+      responses:
+        '200':
+          description: Review receipt only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, question_id]
+                additionalProperties: false
+                properties:
+                  status: {enum: [answered, needs_review]}
+                  question_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/triage/releases:
+    post:
+      operationId: publish_triage
+      description: Internal group session plus provisioned source Owner. Approve a distinct redacted edition.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [basis, support_group_id, readers, approved, ttl_seconds, case]
+              additionalProperties: false
+              properties:
+                basis: {$ref: '#/components/schemas/AssetRef'}
+                support_group_id: {$ref: '#/components/schemas/Identifier'}
+                readers:
+                  type: array
+                  minItems: 2
+                  maxItems: 16
+                  uniqueItems: true
+                  items: {$ref: '#/components/schemas/Identifier'}
+                approved: {const: true}
+                ttl_seconds: {$ref: '#/components/schemas/ExpertLifetime'}
+                case: {$ref: '#/components/schemas/TriagePublicCase'}
+      responses:
+        '200':
+          description: Approval receipt; the original pin and run remain internal.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, release_id, expires_at]
+                additionalProperties: false
+                properties:
+                  status: {const: published}
+                  release_id: {$ref: '#/components/schemas/UUID'}
+                  expires_at: {$ref: '#/components/schemas/ExpertExpiry'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/triage/releases/{id}:
+    delete:
+      operationId: withdraw_triage
+      description: Original approving Owner in the internal group withdraws an edition.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/ExpertObject'}
+        - {$ref: '#/components/parameters/Key'}
+        - {$ref: '#/components/parameters/ExpertOwner'}
+      responses:
+        '200':
+          description: Withdrawal receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, release_id]
+                additionalProperties: false
+                properties:
+                  status: {const: withdrawn}
+                  release_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  parameters:
+    ExpertObject:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/UUID'}
+    ExpertOwner:
+      name: X-Owner-Authorization
+      in: header
+      required: true
+      description: Bearer login for the same person as the current Agent, not another Agent session.
+      schema: {type: string, pattern: '^Bearer [!-~]{32,256}$'}
+  schemas:
+    ExpertPlainText:
+      description: Single-line plain text, no paths or links. Limits apply to decoded UTF-8 bytes.
+      type: string
+      minLength: 1
+      maxLength: 4096
+      pattern: '^(?=.*\S)[^/\\@<>`\u0000-\u001f\u007f-\u009f]+$'
+    ExpertService: {$ref: '#/components/schemas/ExpertPlainText', maxLength: 128}
+    ExpertScope: {$ref: '#/components/schemas/ExpertPlainText', maxLength: 512}
+    ExpertQuota: {type: integer, minimum: 1, maximum: 25}
+    ExpertLifetime: {type: integer, minimum: 1, maximum: 604800}
+    ExpertExpiry: {type: integer, minimum: 1, description: Unix seconds}
+    ExpertRequesters:
+      type: array
+      minItems: 1
+      maxItems: 16
+      uniqueItems: true
+      items: {$ref: '#/components/schemas/Identifier'}
+    ExpertPolicyInput:
+      type: object
+      required: [expert_id, service, scope, dataset, requesters, quota, ttl_seconds]
+      additionalProperties: false
+      properties:
+        expert_id: {$ref: '#/components/schemas/Identifier'}
+        service: {$ref: '#/components/schemas/ExpertService'}
+        scope: {$ref: '#/components/schemas/ExpertScope'}
+        dataset: {const: triage-fde}
+        requesters: {$ref: '#/components/schemas/ExpertRequesters'}
+        quota: {$ref: '#/components/schemas/ExpertQuota'}
+        ttl_seconds: {$ref: '#/components/schemas/ExpertLifetime'}
+    ExpertPolicyView:
+      type: object
+      required: [policy_id, expert_id, service, scope, dataset, requesters, quota, expires_at, exposure_id, exposure_expires_at]
+      additionalProperties: false
+      properties:
+        policy_id: {$ref: '#/components/schemas/UUID'}
+        expert_id: {$ref: '#/components/schemas/Identifier'}
+        service: {$ref: '#/components/schemas/ExpertService'}
+        scope: {$ref: '#/components/schemas/ExpertScope'}
+        dataset: {const: triage-fde}
+        requesters:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Identifier'}
+        quota: {$ref: '#/components/schemas/ExpertQuota'}
+        expires_at: {$ref: '#/components/schemas/ExpertExpiry'}
+        exposure_id: {type: [string, 'null'], format: uuid}
+        exposure_expires_at: {type: [integer, 'null'], minimum: 1}
+    ExpertEntry:
+      type: object
+      required: [expert_id, exposure_id, service, scope, quota, remaining, expires_at]
+      additionalProperties: false
+      properties:
+        expert_id: {$ref: '#/components/schemas/Identifier'}
+        exposure_id: {$ref: '#/components/schemas/UUID'}
+        service: {$ref: '#/components/schemas/ExpertService'}
+        scope: {$ref: '#/components/schemas/ExpertScope'}
+        quota: {$ref: '#/components/schemas/ExpertQuota'}
+        remaining: {type: integer, minimum: 0, maximum: 25}
+        expires_at: {$ref: '#/components/schemas/ExpertExpiry'}
+    ExpertQuestion:
+      type: object
+      required: [question_id, thread_id, reply_to, exposure_id, expert_id, requester_id, product_version, question, status, answer]
+      additionalProperties: false
+      properties:
+        question_id: {$ref: '#/components/schemas/UUID'}
+        thread_id: {$ref: '#/components/schemas/UUID'}
+        reply_to: {type: [string, 'null'], format: uuid}
+        exposure_id: {$ref: '#/components/schemas/UUID'}
+        expert_id: {$ref: '#/components/schemas/Identifier'}
+        requester_id: {$ref: '#/components/schemas/Identifier'}
+        product_version: {$ref: '#/components/schemas/Identifier'}
+        question: {$ref: '#/components/schemas/ExpertPlainText'}
+        status: {enum: [pending, answered, needs_review, withdrawn]}
+        answer:
+          oneOf:
+            - {type: 'null'}
+            - {$ref: '#/components/schemas/TriagePublicCase'}
+      if: {properties: {status: {const: answered}}}
+      then: {properties: {answer: {type: object}}}
+      else: {properties: {answer: {type: 'null'}}}
+    TriageEvidence:
+      type: object
+      additionalProperties: false
+      required: [source_id, asset_id, version]
+      properties:
+        source_id: {const: triage-fde}
+        asset_id: {$ref: '#/components/schemas/Identifier'}
+        version: {$ref: '#/components/schemas/Identifier'}
+    TriagePublicCase:
+      type: object
+      required: [evidence, symptom, product_version, environment, reproduction, cause_status, cause, steps, fix, verification, counterexample, maintainer]
+      additionalProperties: false
+      properties:
+        evidence: {$ref: '#/components/schemas/TriageEvidence'}
+        symptom: {$ref: '#/components/schemas/ExpertScope'}
+        product_version: {$ref: '#/components/schemas/Identifier'}
+        environment: {$ref: '#/components/schemas/ExpertScope'}
+        reproduction: {$ref: '#/components/schemas/ExpertScope'}
+        cause_status: {enum: [hypothesis, verified]}
+        cause: {$ref: '#/components/schemas/ExpertScope'}
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: {$ref: '#/components/schemas/ExpertScope'}
+        fix:
+          oneOf:
+            - {type: 'null'}
+            - {$ref: '#/components/schemas/ExpertScope'}
+        verification: {$ref: '#/components/schemas/ExpertScope'}
+        counterexample: {$ref: '#/components/schemas/ExpertScope'}
+        maintainer: {$ref: '#/components/schemas/ExpertService'}
+      if: {properties: {cause_status: {const: verified}}}
+      then: {properties: {fix: {type: string}}}
+      else: {properties: {fix: {type: 'null'}}}

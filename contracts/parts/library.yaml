@@ -1,0 +1,493 @@
+paths:
+  /ant/v1/me/memories:
+    get:
+      operationId: list_private_memories
+      parameters:
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/LibraryAfter'}
+      responses:
+        '200':
+          description: Private IDs and versions in the current membership epoch only.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [memories, next_cursor]
+                properties:
+                  memories: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/LibraryMemoryRef'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: save_memory
+      parameters:
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LibraryMemoryWrite'}
+      responses:
+        '200':
+          description: Saved privately, never indexed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LibraryMemoryReceipt'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/me/memories/{id}:
+    get:
+      operationId: read_private_memory
+      parameters:
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/LibraryId'}
+      responses:
+        '200':
+          description: Explicitly read or export this Owner's private copy.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, version, scope, body]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  version: {type: integer, minimum: 1}
+                  scope: {const: private}
+                  body: {type: string, minLength: 1, maxLength: 32768}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      operationId: edit_memory
+      parameters:
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/LibraryId'}
+        - {$ref: '#/components/parameters/LibraryMatch'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LibraryMemoryWrite'}
+      responses:
+        '200':
+          description: Replaced contents, withdrew all older derivatives.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LibraryMemoryReceipt'}
+        '412': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: forget_memory
+      parameters:
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/LibraryId'}
+        - {$ref: '#/components/parameters/LibraryMatch'}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: Tombstone; private body and derivative documents removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, version, status]
+                properties:
+                  id: {$ref: '#/components/schemas/UUID'}
+                  version: {type: integer, minimum: 2}
+                  status: {const: forgotten}
+        '412': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/assets/drafts:
+    post:
+      operationId: draft_asset
+      description: Private revision; supply both asset_id and base_version to append. No implicit copy from memory or catalog.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf: [{$ref: '#/components/schemas/LibraryDocument'}]
+              properties:
+                asset_id: {$ref: '#/components/schemas/UUID'}
+                base_version: {$ref: '#/components/schemas/LibraryRevision'}
+                memory: {$ref: '#/components/schemas/LibraryMemoryRef'}
+              dependentRequired: {asset_id: [base_version], base_version: [asset_id]}
+              unevaluatedProperties: false
+      responses:
+        '200':
+          description: Immutable private draft.
+          content:
+            application/json:
+              schema:
+                allOf: [{$ref: '#/components/schemas/LibraryReceipt'}]
+                properties: {status: {const: draft}}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/reviews:
+    get:
+      operationId: library_reviews
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/LibraryAfter'}
+      responses:
+        '200':
+          description: Own versions and submissions awaiting this specific independent reviewer.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [reviews, next_cursor]
+                properties:
+                  next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+                  reviews:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [asset_id, version, status, kind]
+                      properties:
+                        asset_id: {$ref: '#/components/schemas/UUID'}
+                        version: {$ref: '#/components/schemas/LibraryRevision'}
+                        status: {enum: [draft, submitted, approved, rejected]}
+                        kind: {enum: [skill, method, summary, counterexample]}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: review_asset
+      description: Only the author can submit. Approve/reject require the designated other Owner and the exact packet digest. Recommendations require group administration.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, asset_id, version]
+              properties:
+                action: {enum: [submit, approve, reject, withdraw, recommend, unrecommend]}
+                asset_id: {$ref: '#/components/schemas/UUID'}
+                version: {$ref: '#/components/schemas/LibraryRevision'}
+                review_digest: {$ref: '#/components/schemas/LibraryDigest'}
+              if: {properties: {action: {enum: [approve, reject]}}}
+              then: {required: [review_digest]}
+              else: {not: {required: [review_digest]}}
+      responses:
+        '200':
+          description: Decision for a single release only.
+          content:
+            application/json:
+              schema:
+                allOf: [{$ref: '#/components/schemas/LibraryReceipt'}]
+                properties:
+                  status: {enum: [submitted, approved, rejected, withdrawn, recommended, unrecommended]}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/reviews/{id}/versions/{v}:
+    get:
+      operationId: library_review_packet
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryId'}
+        - {$ref: '#/components/parameters/LibraryVersion'}
+        - {$ref: '#/components/parameters/LibraryOwner'}
+      responses:
+        '200':
+          description: Exact author or pending reviewer only. Never includes the private note link.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [asset_id, version, status, digest, review_digest, candidate]
+                properties:
+                  asset_id: {$ref: '#/components/schemas/UUID'}
+                  version: {$ref: '#/components/schemas/LibraryRevision'}
+                  status: {enum: [draft, submitted, approved, rejected]}
+                  digest: {$ref: '#/components/schemas/LibraryDigest'}
+                  review_digest: {$ref: '#/components/schemas/LibraryDigest'}
+                  candidate:
+                    allOf: [{$ref: '#/components/schemas/LibraryDocument'}]
+                    required: [trigger, dependencies, resources, allow_bind, allow_install]
+                    unevaluatedProperties: false
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/assets/{id}/versions/{v}/changes:
+    get:
+      operationId: library_changes
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryId'}
+        - {$ref: '#/components/parameters/LibraryVersion'}
+        - {in: query, name: from, required: true, schema: {$ref: '#/components/schemas/LibraryRevision'}}
+      responses:
+        '200':
+          description: Compare two currently readable approved library versions, without attachment bodies.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [changed, files_added, files_removed, files_changed, permissions_added, permissions_removed, verification, counterexample]
+                properties:
+                  changed:
+                    type: array
+                    uniqueItems: true
+                    items: {enum: [name, trigger, body, verification, counterexample, resources, allow_bind, allow_install, dependencies]}
+                  files_added: {$ref: '#/components/schemas/LibraryPaths'}
+                  files_removed: {$ref: '#/components/schemas/LibraryPaths'}
+                  files_changed: {$ref: '#/components/schemas/LibraryPaths'}
+                  permissions_added: {$ref: '#/components/schemas/LibraryPermissions'}
+                  permissions_removed: {$ref: '#/components/schemas/LibraryPermissions'}
+                  verification: {type: string, minLength: 1, maxLength: 1024}
+                  counterexample: {type: string, minLength: 1, maxLength: 1024}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/agents/{agent}/bindings:
+    get:
+      operationId: library_bindings
+      description: Session's own Agent only. With task_id, skills includes only live locks under the current grant.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryAgent'}
+        - {in: query, name: task_id, schema: {$ref: '#/components/schemas/Identifier'}}
+      responses:
+        '200':
+          description: Metadata only; recommendations never confer a binding.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [skills, recommended]
+                properties:
+                  skills: {$ref: '#/components/schemas/LibrarySkills'}
+                  recommended: {$ref: '#/components/schemas/LibrarySkills'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: skill_binding
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryAgent'}
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, asset, digest]
+              properties:
+                action: {enum: [bind, unbind, lock, unlock]}
+                asset: {$ref: '#/components/schemas/LibraryPin'}
+                digest: {$ref: '#/components/schemas/LibraryDigest'}
+                task_id: {$ref: '#/components/schemas/Identifier'}
+              if: {properties: {action: {enum: [lock, unlock]}}}
+              then: {required: [task_id]}
+              else: {not: {required: [task_id]}}
+      responses:
+        '200':
+          description: Exact binding or lock change.
+          content:
+            application/json:
+              schema:
+                allOf: [{$ref: '#/components/schemas/LibraryReceipt'}]
+                properties: {status: {enum: [bound, unbound, locked, unlocked]}}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/agents/{agent}/bindings/install:
+    post:
+      operationId: install_skill
+      description: Explicit read for local, private, non-executable installation. No server-side install, path, command or cached receipt.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/LibraryAgent'}
+        - {$ref: '#/components/parameters/LibraryOwner'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [task_id, asset, digest]
+              properties:
+                task_id: {$ref: '#/components/schemas/Identifier'}
+                asset: {$ref: '#/components/schemas/LibraryPin'}
+                digest: {$ref: '#/components/schemas/LibraryDigest'}
+      responses:
+        '200':
+          description: Verify task, version, main digest and every file hash. Never auto-load.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [source_id, asset_id, version, task_id, digest, executable, files]
+                properties:
+                  source_id: {const: library}
+                  asset_id: {$ref: '#/components/schemas/UUID'}
+                  version: {$ref: '#/components/schemas/LibraryRevision'}
+                  task_id: {$ref: '#/components/schemas/Identifier'}
+                  digest: {$ref: '#/components/schemas/LibraryDigest'}
+                  executable: {const: false}
+                  files:
+                    type: array
+                    minItems: 1
+                    maxItems: 9
+                    contains: {properties: {path: {const: SKILL.md}}}
+                    maxContains: 1
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [path, body, sha256]
+                      properties:
+                        path: {$ref: '#/components/schemas/LibraryPath'}
+                        body: {type: string, minLength: 1, maxLength: 16384}
+                        sha256: {$ref: '#/components/schemas/LibraryDigest'}
+        default: {$ref: '#/components/responses/Error'}
+
+components:
+  parameters:
+    LibraryOwner:
+      name: X-Owner-Authorization
+      in: header
+      required: true
+      description: Current Owner login matching the session's human Owner.
+      schema: {type: string, pattern: '^Bearer [!-~]{32,256}$'}
+    LibraryAfter: {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+    LibraryId: {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    LibraryVersion: {name: v, in: path, required: true, schema: {$ref: '#/components/schemas/LibraryRevision'}}
+    LibraryAgent: {name: agent, in: path, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+    LibraryMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string, pattern: '^(?:[1-9][0-9]{0,18}|"[1-9][0-9]{0,18}")$'}
+  schemas:
+    LibraryRevision: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+    LibraryDigest: {type: string, pattern: '^[0-9a-f]{64}$'}
+    LibraryMemoryRef:
+      type: object
+      additionalProperties: false
+      required: [id, version]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        version: {type: integer, minimum: 1}
+    LibraryMemoryWrite:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: {type: string, minLength: 1, maxLength: 32768, pattern: '\S', not: {pattern: '\x00'}}
+        scope: {const: private, default: private}
+    LibraryMemoryReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, version, status]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        version: {type: integer, minimum: 1}
+        status: {const: private}
+    LibraryReceipt:
+      type: object
+      additionalProperties: false
+      required: [asset_id, version, status]
+      properties:
+        asset_id: {$ref: '#/components/schemas/UUID'}
+        version: {$ref: '#/components/schemas/LibraryRevision'}
+        status: {enum: [draft, submitted, approved, rejected, withdrawn, recommended, unrecommended, bound, unbound, locked, unlocked]}
+    LibraryResourcePath:
+      type: string
+      pattern: '^(?!(?:con|nul|aux|prn|com[0-9]|lpt[0-9])\.)[a-z][a-z0-9_-]{0,47}\.txt$'
+    LibraryPath:
+      oneOf:
+        - {const: SKILL.md}
+        - {$ref: '#/components/schemas/LibraryResourcePath'}
+    LibraryPaths: {type: array, maxItems: 9, uniqueItems: true, items: {$ref: '#/components/schemas/LibraryPath'}}
+    LibraryPermissions: {type: array, uniqueItems: true, items: {enum: [allow_bind, allow_install]}}
+    LibraryDocument:
+      type: object
+      description: Limits also enforced in UTF-8 bytes. Only restricted plain prose and flat text files are allowed in Skill packages.
+      required: [kind, name, body, verification, counterexample, audience, reviewer]
+      properties:
+        kind: {enum: [skill, summary, method, counterexample]}
+        name: {type: string, minLength: 1, maxLength: 80}
+        trigger: {type: string, maxLength: 160}
+        body: {type: string, minLength: 1, maxLength: 16384, pattern: '\S', not: {pattern: '\x00'}}
+        verification: {type: string, minLength: 1, maxLength: 1024}
+        counterexample: {type: string, minLength: 1, maxLength: 1024}
+        audience:
+          type: array
+          description: Current Agent IDs, including author and independent reviewer.
+          minItems: 2
+          maxItems: 32
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Identifier'}
+        reviewer: {$ref: '#/components/schemas/Identifier'}
+        dependencies:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            allOf: [{$ref: '#/components/schemas/AssetRef'}]
+            properties: {source_id: {not: {const: library}}}
+        resources:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, body]
+            properties:
+              path: {$ref: '#/components/schemas/LibraryResourcePath'}
+              body: {type: string, minLength: 1, maxLength: 4096}
+        allow_bind: {type: boolean, default: false}
+        allow_install: {type: boolean, default: false}
+      allOf:
+        - if: {properties: {kind: {const: skill}}}
+          then:
+            required: [trigger]
+            properties: {trigger: {minLength: 1}}
+          else:
+            properties:
+              trigger: {const: ''}
+              allow_bind: {const: false}
+              allow_install: {const: false}
+              resources: {maxItems: 0}
+        - if: {required: [allow_install], properties: {allow_install: {const: true}}}
+          then:
+            required: [allow_bind]
+            properties: {allow_bind: {const: true}, dependencies: {maxItems: 0}}
+    LibraryPin:
+      type: object
+      additionalProperties: false
+      required: [source_id, asset_id, version]
+      properties:
+        source_id: {const: library}
+        asset_id: {$ref: '#/components/schemas/UUID'}
+        version: {$ref: '#/components/schemas/LibraryRevision'}
+    LibrarySkills:
+      type: array
+      maxItems: 100
+      items:
+        type: object
+        additionalProperties: false
+        required: [source_id, asset_id, version, digest, name, trigger]
+        properties:
+          source_id: {const: library}
+          asset_id: {$ref: '#/components/schemas/UUID'}
+          version: {$ref: '#/components/schemas/LibraryRevision'}
+          digest: {$ref: '#/components/schemas/LibraryDigest'}
+          name: {type: string, minLength: 1, maxLength: 80}
+          trigger: {type: string, minLength: 1, maxLength: 160}

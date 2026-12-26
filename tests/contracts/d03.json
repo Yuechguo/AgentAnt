@@ -1,0 +1,49 @@
+{
+  "capabilities": {
+    "api_version": "1",
+    "min_client_version": "0.1.0",
+    "event_schema_versions": [1],
+    "features": [
+      "direct_messages", "inbox", "claim", "resolve", "events", "identity",
+      "group_messages", "task_messages", "message_threads"
+    ]
+  },
+  "send": {
+    "target": {"kind": "agent", "id": "cache-b"},
+    "type": "question",
+    "body": "Do both reports cover the same time window and request set?"
+  },
+  "accepted": {
+    "status": "accepted",
+    "message_id": "cc7f409f-e32d-4a00-8f09-b4d8f2f9469a",
+    "thread_id": "3364244f-89a7-40ee-a5ed-56d52d9f77b3"
+  },
+  "inbox": {
+    "view_id": "39a44e6d-f594-4768-99b6-024d6ab4e647",
+    "next_cursor": "2829cbbf-8834-4d39-a44a-f86d677864d6",
+    "deliveries": [{
+      "delivery_id": "d4fc58aa-d0a5-41fc-b24d-2d2882894779",
+      "seq": 1,
+      "message_id": "cc7f409f-e32d-4a00-8f09-b4d8f2f9469a",
+      "thread_id": "3364244f-89a7-40ee-a5ed-56d52d9f77b3",
+      "from_agent_id": "route-a",
+      "type": "question",
+      "body": "Do both reports cover the same time window and request set?",
+      "reply_to": null
+    }]
+  },
+  "claim": {"item_version": 1, "plan_rev": "plan-4"},
+  "claimed": {"status": "claimed", "item_id": "item-1", "item_version": 2, "assignment_epoch": 1},
+  "event": {
+    "event_id": "2e831a8d-ca53-4758-bfa3-47a3d52fe58c",
+    "type": "inbox.updated",
+    "schema_version": 1,
+    "position": 1
+  },
+  "claim_event": {
+    "event_id": "13f507a7-baa6-4ec4-a113-9182935c7724",
+    "type": "item.claimed",
+    "schema_version": 1,
+    "position": 2
+  }
+}

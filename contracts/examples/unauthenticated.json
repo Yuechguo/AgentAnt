@@ -1,0 +1,6 @@
+{
+  "code": "unauthenticated",
+  "request_id": "9de3db53-bcf8-4928-ab7f-ca5cdf4a18df",
+  "retryable": false,
+  "safe_message": "A current session is required."
+}

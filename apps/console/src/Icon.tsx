@@ -1,0 +1,14 @@
+const paths = {
+  mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  inbox: 'M3 13l3-9h12l3 9v7H3z M3 13h5l2 3h4l2-3h5',
+  refresh: 'M20 10a8 8 0 0 0-14-3L4 9m0-5v5h5 M4 14a8 8 0 0 0 14 3l2-2m0 5v-5h-5',
+  send: 'M21 3 3 10l8 3 3 8 7-18z M11 13 21 3',
+  lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
+}
+
+export function Icon({ name }: { name: keyof typeof paths }) {
+  return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d={paths[name]} />
+  </svg>
+}

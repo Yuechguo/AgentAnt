@@ -10,3 +10,5 @@
 /target/
 node_modules/
 /apps/console/dist/
+__pycache__/
+*.py[cod]

@@ -1,0 +1,60 @@
+{
+  "synthetic_only": true,
+  "approval_status": "Fixture grants only. No real data or external processing approved.",
+  "allowed_destinations": [],
+  "sources": [
+    {
+      "source_id": "git-methods",
+      "type": "git",
+      "owner": "user-a",
+      "repository": "temporary:git-methods",
+      "ref": "refs/heads/main",
+      "mode": "snapshot",
+      "include": ["armory/pd/*.md", "skills/window/SKILL.md"],
+      "exclude": ["private/**", "armory/pd/core-12.md"],
+      "authorization": "inherit",
+      "verify": "Check the reader's current source grant at publish, search, open and share. Deny on unknown or unavailable.",
+      "reconcile_minutes": 5,
+      "publish_to": {"group": "pd-routing", "agents": ["route-a", "cache-b", "review-c"]},
+      "permissions": {"read": true, "model": false, "share_with_audience": true, "export": false, "execute": false},
+      "retention": "Temporary repository lifetime; delete on context exit",
+      "withdrawal_contact": "user-a",
+      "approval_ref": "tests/fixtures/scenario.yaml#/synthetic_grants/git-methods"
+    },
+    {
+      "source_id": "triage-internal",
+      "type": "git",
+      "owner": "case-owner",
+      "repository": "temporary:triage-internal",
+      "ref": "refs/heads/main",
+      "mode": "snapshot",
+      "include": ["armory/pd/core-12.md"],
+      "authorization": "inherit",
+      "verify": "Only the internal case owner can open this original. Recheck the original before releasing or serving a separately reviewed edition.",
+      "publish_to": {"group": "triage-core", "agents": ["case-owner"]},
+      "permissions": {"read": true, "model": false, "share_with_audience": false, "export": false, "execute": false},
+      "retention": "Per-run sandbox only; removal invalidates the reviewed support edition",
+      "withdrawal_contact": "case-owner",
+      "approval_ref": "tests/fixtures/scenario.yaml#/synthetic_grants/triage-internal"
+    },
+    {
+      "source_id": "svc-results",
+      "type": "local_directory",
+      "owner": "user-b",
+      "root_alias": "svc-results",
+      "mode": "summary",
+      "include": ["full/summary.json", "steady/summary.json"],
+      "allowed_fields": ["run_id", "revision", "metric", "window", "result", "limitations"],
+      "raw_file_transfer": false,
+      "authorization": "approved_snapshot",
+      "snapshot": "ev-12@r5",
+      "purpose": "Compare window and request-set definitions only",
+      "publish_to": {"group": "pd-routing", "task": "t-42", "agents": ["route-a", "cache-b"]},
+      "permissions": {"read": true, "model": false, "share_with_audience": true, "export": false},
+      "expires_at": "2026-12-26T08:00:00Z",
+      "retention": "Discard run copies on teardown, withdrawal or expiry, whichever comes first",
+      "withdrawal_contact": "user-b",
+      "approval_ref": "tests/fixtures/scenario.yaml#/synthetic_grants/svc-results"
+    }
+  ]
+}

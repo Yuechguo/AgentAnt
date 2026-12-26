@@ -1,0 +1,1407 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="从 agent-ant 到 AntColony：多 Agent 跨机协作时如何交换信息、分组并隔离会话，以及如何加载、更新和卸载知识库，控制资料的可见范围。">
+  <title>AntColony · 从 agent-ant 到跨机器协作</title>
+  <style>
+    :root {
+      --ink: #112f2c;
+      --copy: #405b57;
+      --sub: #526d68;
+      --accent: #076954;
+      --line: #dae5e1;
+      --paper: #f3f7f5;
+      --access: #205ebc;
+      --relay: #6545ac;
+      --memory: #087769;
+      --routing: #92500c;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --pad: clamp(1.125rem, 5vw, 4rem);
+      --space: clamp(2.75rem, 5vw, 4.5rem);
+      color: var(--ink);
+      background: #fff;
+      font: 100%/1.75 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      scroll-padding-top: 5.5rem;
+    }
+    * { box-sizing: border-box; }
+    body, h1, h2, h3, h4, p, figure, fieldset, ol, form { margin: 0; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, h4 { line-height: 1.35; text-wrap: balance; }
+    h2 { font-size: clamp(1.7rem, 2.55vw, 2.15rem); letter-spacing: -.035em; }
+    h3 { font-size: clamp(1.18rem, 1.8vw, 1.5rem); letter-spacing: -.025em; }
+    p { color: var(--copy); text-wrap: pretty; }
+    p + p { margin-top: .8rem; }
+    strong { color: var(--ink); }
+    a { color: inherit; text-decoration: none; }
+    a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: .28em; }
+    code { font: .92em/1.5 var(--mono); overflow-wrap: anywhere; }
+    button { font: inherit; cursor: pointer; }
+    :focus-visible, input:focus-visible + span { outline: 3px solid #2a78c4; outline-offset: 4px; }
+    .shell { width: min(75rem, 100% - 2 * var(--pad)); margin-inline: auto; }
+    .glyph { flex: none; width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .visually-hidden, .choices input {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    }
+
+    .masthead { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--line); }
+    .masthead .shell, .brand, nav, .actions, .btn, .stage, .sample-head, .audience, .map-key, .map-key a, .viewer-bar, .bottom {
+      display: flex; align-items: center;
+    }
+    .masthead .shell { min-height: 4.35rem; gap: clamp(1.25rem, 3.5vw, 3.5rem); }
+    .brand { margin-right: auto; gap: .6rem; font-size: 1.4rem; font-weight: 750; letter-spacing: -.045em; }
+    .brand:hover { text-decoration: none; }
+    .brand svg { color: var(--accent); }
+    nav { gap: clamp(1rem, 2.6vw, 2.4rem); font-size: .925rem; color: var(--copy); font-weight: 550; }
+    .stage { color: var(--accent); background: #eaf6f0; padding: .32rem .75rem; border-radius: .45rem; gap: .45rem; font-size: .81rem; font-weight: 650; }
+    .stage code { font-weight: 700; border-right: 1px solid #b0d8ca; padding-right: .45rem; }
+
+    .intro { display: grid; grid-template-columns: 1.08fr 1fr; align-items: center; gap: var(--space); padding-block: var(--space); }
+    .origin { display: flex; align-items: center; gap: .45rem; font-size: .94rem; font-weight: 650; color: var(--accent); }
+    .origin::before { content: ""; width: 2.1rem; border-top: 2px solid; margin-right: .35rem; }
+    .origin code { font-size: 1.03rem; font-weight: 700; }
+    h1 { font-size: clamp(2.1rem, 4.1vw, 3.7rem); line-height: 1.22; letter-spacing: -.045em; margin: 1.05rem 0 1.4rem; }
+    h1 span { display: block; color: var(--accent); }
+    .pitch p { font-size: 1.04rem; max-width: 34em; }
+    .pitch .steps { margin-top: 1.25rem; }
+    .pitch h2 { font-size: 1.1rem; letter-spacing: -.015em; }
+    .actions { flex-wrap: wrap; gap: 1.65rem; margin-top: 1.85rem; font-size: .94rem; font-weight: 650; }
+    .btn { gap: .6rem; border: 1px solid #c5d6d1; background: #fff; color: var(--ink); border-radius: .58rem; padding: .6rem .95rem; font-size: .89rem; font-weight: 600; white-space: nowrap; line-height: 1.5; }
+    .btn:hover { background: #edf6f2; border-color: #9cbdb2; text-decoration: none; }
+    .primary { background: var(--accent); color: #fff; padding: .78rem 1.15rem; font-size: .96rem; border-color: transparent; }
+    .primary:hover { background: #075240; color: #fff; border-color: transparent; }
+
+    .sample { min-width: 0; padding: clamp(1.3rem, 2.35vw, 2.1rem); border-radius: 1.25rem; color: #fff; background: #103932; }
+    .sample p, .sample strong { color: inherit; }
+    .sample-head { justify-content: space-between; gap: .7rem; color: #bcdbd2; font-size: .84rem; border-bottom: 1px solid #3b5f58; padding-bottom: 1.05rem; }
+    .sample-head code { font-size: .9rem; color: #c2f6df; }
+    .thread { list-style: none; padding: 1.4rem 0; }
+    .thread li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1rem; position: relative; }
+    .thread li:first-child { padding-bottom: 1.5rem; }
+    .thread li:first-child::after { content: ""; position: absolute; top: 2.7rem; bottom: .35rem; left: 1.15rem; border-left: 1px dashed #64877e; }
+    .avatar { display: grid; place-items: center; width: 2.35rem; height: 2.35rem; border-radius: 50%; font-weight: 700; background: #dde9ff; color: #193d71; }
+    .thread li + li .avatar { background: #b3f0d7; color: #124f3d; }
+    .thread strong { font: 600 1rem var(--mono); }
+    .thread p { line-height: 1.65; margin-top: .3rem; }
+    .evidence { margin-top: 1rem; padding: .85rem 1rem; background: #1c4941; border-radius: .65rem; font-size: .825rem; }
+    .evidence figcaption { color: #c4e2d9; margin-bottom: .4rem; }
+    .interval { display: grid; grid-template-columns: auto 1fr 5rem; align-items: center; gap: .8rem; }
+    .interval + .interval { margin-top: .25rem; }
+    .interval i { display: block; height: .46rem; background: #416b61; border-radius: 2px; }
+    .interval i::after { content: ""; display: block; height: 100%; background: #8ae0c1; border-radius: inherit; }
+    .interval + .interval i::after { margin-left: 10%; }
+    .interval code { font-size: .82rem; text-align: right; white-space: nowrap; }
+    .audience { border-top: 1px solid #3b5f58; padding-top: 1rem; color: #c5dfd7; gap: .55rem; font-size: .86rem; }
+
+    .architecture { background: var(--paper); padding-block: var(--space); border-block: 1px solid var(--line); }
+    .map-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .architecture p { margin: .7rem 0 1.5rem; }
+    .map-frame { border: 1px solid #d5dfeb; background: #f7f9fc; border-radius: 1rem; overflow: auto; }
+    .map-frame > svg { display: block; width: 100%; height: auto; }
+    .map-frame.enlargeable { cursor: zoom-in; overflow: hidden; }
+    .map-frame:not(.enlargeable) > svg { min-width: var(--reading-width, 68rem); }
+    .map-key { flex-wrap: wrap; justify-content: center; gap: .75rem 2.2rem; padding-top: 1.2rem; }
+    .map-key a { gap: .55rem; color: var(--tone); font-size: .9rem; font-weight: 600; }
+    .map-key a::before { content: ""; display: block; width: 1.7rem; border-top: 3px solid; }
+    .map-key .optional::before { border-top-style: dashed; }
+    .identity { --tone: var(--access); }
+    .exchange { --tone: var(--relay); }
+    .library { --tone: var(--memory); }
+    .optional { --tone: var(--routing); }
+    dialog:not([open]) { display: none; }
+    dialog[open] { display: flex; flex-direction: column; background: #f7f9fc; color: var(--ink); width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; }
+    body:has(dialog[open]) { overflow: hidden; }
+    .viewer-bar { flex: none; gap: .65rem; border-bottom: 1px solid var(--line); padding: .75rem var(--pad); background: #fff; }
+    .viewer-bar strong { margin-right: auto; }
+    #viewport { display: flex; flex: 1; overflow: auto; overscroll-behavior: contain; }
+    #viewport > svg { flex: none; margin: auto; }
+    #viewport.fit > svg { width: 100%; height: 100%; }
+
+    .modules { padding-block: var(--space); }
+    .modules > h2 { padding-bottom: 1.65rem; border-bottom: 1px solid var(--line); }
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pair, .wide { padding-block: clamp(2rem, 3.5vw, 3rem); border-bottom: 1px solid var(--line); }
+    .pair:last-child { padding-bottom: 0; border: 0; }
+    .pair article:first-child { padding-right: 3.4vw; }
+    .pair article + article { border-left: 1px solid var(--line); padding-left: 3.4vw; }
+    .modules h3 { display: flex; align-items: baseline; gap: .8rem; margin-bottom: 1rem; }
+    .modules h3 span { font: 650 1rem var(--mono); color: var(--tone); }
+    .modules strong { font-weight: 650; }
+    .wide > p { max-width: 64em; }
+    .modules .map-heading { flex-wrap: wrap; margin-bottom: 1rem; }
+    .modules .map-heading h3 { margin-bottom: 0; }
+    .sequence { margin: 1.4rem 0 1rem; --reading-width: 52rem; }
+    .sequence figcaption { margin-top: 1rem; max-width: 66em; }
+    .sequence figcaption code { color: var(--tone); font-weight: 600; }
+    .lifecycle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); list-style: none; padding: 1.6rem 0; margin: 1.5rem 0 1rem; background: #edf7f2; border-radius: .9rem; }
+    .lifecycle li { padding-inline: clamp(1.15rem, 2.2vw, 2rem); }
+    .lifecycle li + li { border-left: 1px solid #c8ddd4; }
+    .lifecycle h4 { display: flex; gap: .65rem; align-items: center; margin-bottom: .6rem; color: #075a49; font-size: 1.08rem; }
+    .lifecycle p { font-size: .96rem; }
+    .clarification { font-size: .92rem; }
+    .scope { margin-top: 1.6rem; border: 1px solid #cfdfea; border-radius: .95rem; overflow: hidden; }
+    .scope-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1.25rem 1.5rem; }
+    .scope-top h4 { font-size: 1.13rem; margin-bottom: .3rem; }
+    .scope-top p { font-size: .85rem; color: var(--sub); }
+    .choices { display: grid; grid-template-columns: repeat(4, auto); min-width: 0; border: 0; padding: .25rem; gap: .25rem; border-radius: .65rem; background: #eff3f8; }
+    .choices label { position: relative; cursor: pointer; }
+    .choices span { display: grid; place-items: center; height: 100%; padding: .55rem .82rem; color: #425775; border-radius: .44rem; font-size: .86rem; font-weight: 600; line-height: 1.5; }
+    .choices label:hover span { background: #e0e9f4; }
+    .choices input:checked + span { color: #fff; background: #22569b; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .95rem; }
+    th, td { border-top: 1px solid #e0e8ee; padding: .7rem .4rem; text-align: center; }
+    thead th { color: #40536b; background: #f5f8fc; font-size: .87rem; font-weight: 600; }
+    th:first-child { text-align: left; width: 28%; padding-left: 1.5rem; }
+    tbody th { font-weight: 600; }
+    tbody code { margin-left: .7rem; color: var(--sub); font-size: .87rem; }
+    td { color: #62737f; }
+    .allow { color: #076451; font-weight: 650; }
+    .lost { color: #854615; background: #fff5e6; font-weight: 600; }
+    .effect { background: #edf4ff; border-top: 1px solid #dae6f6; color: #1e467c; padding: 1rem 1.5rem; font-size: .94rem; }
+
+    .deep-link { display: inline-block; margin-top: .85rem; color: var(--tone); font-size: .92rem; font-weight: 650; }
+    .implementation { border-top: 1px solid var(--line); padding-block: var(--space); }
+    .implementation > p, .implementation h3 + p { margin-top: .75rem; max-width: 58em; }
+    .implementation article { margin-top: 2.5rem; }
+    .implementation article + article { border-top: 1px solid var(--line); padding-top: 2.5rem; }
+    .implementation h3 { color: var(--tone); }
+    .implementation h4 { font-size: 1.04rem; }
+    .walkthrough { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 4rem); margin-block: 1.5rem; align-items: start; }
+    .steps { padding-left: 2rem; list-style: decimal-leading-zero; }
+    .steps li { padding-left: .35rem; }
+    .steps li::marker { font: 650 .96rem var(--mono); color: var(--tone); }
+    .steps li + li { margin-top: 1.15rem; }
+    .steps p { margin-top: .35rem; font-size: .95rem; }
+    .records { background: #edf7f2; border-radius: .9rem; padding: clamp(1rem, 2vw, 1.65rem); font-size: .92rem; }
+    .exchange .records { background: #f5f3fc; }
+    .records dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: .8rem 0 1rem; }
+    .records dt, .records dd { border-bottom: 1px solid #112f2c1a; margin: 0; padding-block: .48rem; }
+    .records dt { padding-right: 1.2rem; color: var(--tone); font-weight: 600; }
+    .records dd { color: var(--copy); }
+    .implementation details { border-top: 1px dashed var(--line); font-size: .94rem; }
+    .implementation summary { cursor: pointer; color: var(--tone); font-weight: 650; padding-top: 1rem; }
+    .implementation summary:hover { text-decoration: underline; text-underline-offset: .28em; }
+    .implementation details > p { margin-top: .75rem; }
+    .implementation pre { margin: 0; padding: 1.15rem; background: #182e39; color: #f1f9ff; border-radius: .7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .implementation .verify { font-size: .86rem; color: var(--sub); }
+
+    .prototype { background: var(--paper); padding-block: clamp(2.25rem, 4vw, 3.5rem); border-top: 1px solid var(--line); }
+    .prototype .shell { display: grid; grid-template-columns: 1fr 2fr; gap: 2.3rem; }
+    .prototype h2 { font-size: 1.6rem; margin-bottom: .6rem; }
+    .prototype p { font-size: .95rem; }
+    .run { display: inline-flex; align-items: center; gap: .65rem; font: .95rem var(--mono); margin-top: 1.05rem; color: #fff; background: var(--ink); padding: .7rem .95rem; border-radius: .55rem; }
+    .continuity { padding-block: var(--space); border-block: 1px solid var(--line); }
+    .continuity h2 { margin: .75rem 0; }
+    .continuity h3 { font-size: 1.08rem; }
+    .continuity .walkthrough { margin-bottom: 0; }
+    .bottom { justify-content: space-between; padding-block: 1.3rem; color: var(--sub); font-size: .85rem; gap: 1rem; }
+    .bottom a { white-space: nowrap; }
+
+    @media (max-width: 56rem) {
+      .masthead .shell { gap: 1.15rem; }
+      nav { font-size: .875rem; gap: .95rem; }
+      .intro, .walkthrough, .prototype .shell { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+      h1 { font-size: clamp(1.85rem, 8.3vw, 3.15rem); }
+      .pitch p { max-width: none; }
+      .lifecycle { grid-template-columns: 1fr; padding: .3rem 1.4rem; }
+      .lifecycle li { padding: 1.15rem 0; }
+      .lifecycle li + li { border-left: 0; border-top: 1px solid #c8ddd4; }
+      .choices { width: 100%; }
+    }
+    @media (max-width: 45rem) {
+      :root { scroll-padding-top: 1rem; }
+      .masthead { position: static; }
+      .masthead .shell { flex-wrap: wrap; gap: .8rem; padding-block: .9rem; }
+      .brand { font-size: 1.18rem; }
+      .stage { font-size: .75rem; }
+      nav { order: 3; width: 100%; justify-content: space-between; font-size: clamp(.75rem, 3.65vw, .86rem); gap: .4rem; }
+      .pitch p, .modules p { font-size: .96rem; }
+      .actions { gap: 1.25rem; margin-top: 1.35rem; }
+      .thread li { gap: .65rem; }
+      .evidence { margin-left: -3rem; padding: .75rem; }
+      .sample-head, .sample-head code { font-size: .78rem; }
+      .map-key { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
+      .map-key a { font-size: .82rem; }
+      .map-key a::before { width: 1.1rem; }
+      .map-frame { border-radius: .55rem; }
+      .viewer-bar { padding: .65rem; }
+      .viewer-bar strong { font-size: .9rem; }
+      .btn:not(.primary) { font-size: .81rem; padding: .55rem .65rem; }
+      .pair { grid-template-columns: 1fr; padding-block: 0; }
+      .pair article:first-child, .pair article + article { padding: 2rem 0; border-left: 0; }
+      .pair article + article { border-top: 1px solid var(--line); }
+      .pair:last-child article + article { padding-bottom: 0; }
+      .scope-top { padding: 1rem .85rem; }
+      .choices { grid-template-columns: 1fr 1fr; }
+      .choices span { font-size: .81rem; padding: .62rem .15rem; }
+      .scope-top p, .modules .clarification { font-size: .86rem; }
+      .modules .effect { padding: .9rem; font-size: .88rem; }
+      table, thead th { font-size: .82rem; }
+      th, td { padding: .65rem .1rem; line-height: 1.5; }
+      th:first-child { padding-left: .65rem; }
+      tbody code, thead th span { display: block; margin: 0; font-size: .78rem; }
+      .walkthrough { gap: 1.2rem; }
+    }
+    @media (max-width: 32rem) {
+      .records dl { grid-template-columns: minmax(0, 1fr); }
+      .records dt { border: 0; padding-bottom: 0; }
+      .records dd { padding-top: 0; }
+    }
+    @media print {
+      @page { size: A4; margin: 13mm 12mm; }
+      :root { font-size: 9.3pt; --pad: 0px; --space: 1.65rem; line-height: 1.55; }
+      .shell { width: 100%; }
+      .masthead { position: static; }
+      .masthead .shell { min-height: 3rem; padding: 0; }
+      nav, .actions, .btn, .choices, dialog, .bottom a { display: none !important; }
+      .intro { grid-template-columns: 1fr 1fr; gap: 2rem; }
+      h1 { font-size: 2.25rem; }
+      .sample, .evidence { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+      .sample { padding: 1rem; }
+      .sample-head, .sample-head code, .audience, .evidence figcaption { color: var(--ink); border-color: var(--line); }
+      .thread { padding-block: .9rem; }
+      .interval i { print-color-adjust: exact; }
+      .map-frame { overflow: visible; border: 0; }
+      .map-frame:not(.enlargeable) > svg { min-width: 0; }
+      .map-key { display: flex; }
+      .modules { break-before: page; padding-top: 0; }
+      .pair { grid-template-columns: 1fr 1fr; }
+      .pair, .wide { padding-block: 1.25rem; }
+      .pair article:first-child, .pair article + article { padding: 0 .8rem; border: 0; }
+      .lifecycle { grid-template-columns: repeat(3, 1fr); padding: .3rem 0; }
+      .lifecycle li, .lifecycle li + li { border: 0; padding: .5rem 1rem; }
+      .architecture, .sample, article, .scope, .prototype, .continuity { break-inside: avoid; }
+      .deep-link { display: none; }
+      .implementation { break-before: page; padding-top: 0; border: 0; }
+      .walkthrough { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.5rem; }
+      .implementation details::details-content { content-visibility: visible; }
+      .implementation pre { color: var(--ink); background: none; border: 1px solid var(--line); }
+      .prototype .shell { grid-template-columns: 1fr 2fr; }
+      .prototype { padding-block: 1.5rem; }
+      .run { padding: 0; color: var(--ink); background: none; }
+    }
+  </style>
+</head>
+<body id="start">
+  <header class="masthead">
+    <div class="shell">
+      <a href="#start" class="brand">
+        <svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34">
+          <rect width="34" height="34" rx="10" fill="currentColor"/>
+          <g fill="#fff" transform="rotate(35 17 17)">
+            <path d="M15 10l-3-5m7 5 3-5m-9 11-5-3m13 3 5-3m-13 6-5 3m13-3 5 3" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="17" cy="11" r="3.6"/><circle cx="17" cy="17.5" r="2.4"/><ellipse cx="17" cy="24" rx="3.5" ry="4"/>
+          </g>
+        </svg>
+        AntColony
+      </a>
+      <nav aria-label="本页导航">
+        <a href="#architecture">整体架构</a>
+        <a href="#modules">模块设计</a>
+        <a href="#knowledge">知识库</a>
+        <a href="#isolation">权限示例</a>
+        <a href="#implementation">核心实现</a>
+      </nav>
+      <a href="#prototype" class="stage"><code>Lab</code>本地验证</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="intro shell" aria-labelledby="overview">
+      <div class="pitch">
+        <div class="origin">从 <code>agent-ant</code> 出发</div>
+        <h1 id="overview">多 Agent 跨机协作，<span>哪些信息可以共享？</span></h1>
+        <p><strong>agent-ant</strong> 通过共享目录或私有 Git 仓库传信，协调分工和复核。当团队成员各用自己的机器、工具和模型时，<strong>AntColony</strong> 要解决两个问题：</p>
+        <ol class="steps">
+          <li class="exchange">
+            <h2>如何交换信息，又让会话彼此隔离？</h2>
+            <p>会话按项目分组，每个会话只绑定一个组。Agent 通过代理与获授权的组员共享任务进度，私信只对收发双方可见。切组时新建会话，不带入原组的上下文。</p>
+          </li>
+          <li class="library">
+            <h2>知识库加载后谁能读，卸载后还能查吗？</h2>
+            <p>按版本加载和更新 Git 仓库或本地资料，指定哪些组、成员和 Agent 可以检索和引用。从本组卸载后，组员查不到该库的资料，旧引用也立即失效。源文件和其他组的授权不受影响。</p>
+          </li>
+        </ol>
+        <div class="actions">
+          <a class="btn primary" href="#architecture">查看架构图
+            <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+          </a>
+          <a href="#isolation">谁能看到什么？</a>
+        </div>
+      </div>
+
+      <aside class="sample" aria-label="合成协作示例：核对统计窗口">
+        <div class="sample-head"><code>pd-routing / t-42</code><span>私信 · 合成示例</span></div>
+        <ol class="thread">
+          <li>
+            <span class="avatar">甲</span>
+            <div>
+              <strong>route-a</strong>
+              <p>这两份报告能证明缓存优化有效吗？</p>
+            </div>
+          </li>
+          <li>
+            <span class="avatar">乙</span>
+            <div>
+              <strong>cache-b</strong>
+              <p>还不能。第二份报告跳过了前 60 秒预热。先对齐统计窗口，再核对两次统计的是不是同一批请求。</p>
+              <figure class="evidence">
+                <figcaption>证据 <code>ev-12@r5</code> · 两份报告的统计窗口</figcaption>
+                <div class="interval">报告 A<i aria-hidden="true"></i><code>0–600 s</code></div>
+                <div class="interval">报告 B<i aria-hidden="true"></i><code>60–600 s</code></div>
+              </figure>
+            </div>
+          </li>
+        </ol>
+        <div class="audience">
+          <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+          同组的丙能看到核对进度，看不到这段私信和两份报告。
+        </div>
+      </aside>
+    </section>
+
+    <section class="architecture" id="architecture" aria-labelledby="architecture-title">
+      <div class="shell">
+        <div class="map-heading">
+          <h2 id="architecture-title">整体架构</h2>
+          <button class="btn" id="enlarge" type="button" data-diagram="drawing" aria-haspopup="dialog" hidden>
+            <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+            放大架构图
+          </button>
+        </div>
+        <p>左侧的 Agent 通过统一代理（Proxy）收发信、查资料。PostgreSQL 保存信件和任务，右侧的只读连接器把获批资料直接送入团队知识库（MEMDB）。图中展示的是目标设计，<a href="#prototype"><strong>原型范围见文末</strong></a>。</p>
+        <figure aria-label="AntColony 目标架构与模块导航">
+          <div id="drawing" class="map-frame" tabindex="0" role="region" aria-label="整体架构图">
+            <!-- Inline copy of agent-ant-architecture.svg for offline reading. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"
+     role="img" aria-labelledby="title" aria-describedby="description" xml:lang="en">
+  <title id="title">AntColony: Multi-agent collaboration and shared knowledge</title>
+  <desc id="description">
+    Team members choose which of their agents join each group. FDEs and their agents
+    can consult approved experts in a separate support group for version-specific advice with citations.
+    The proxy checks access to group messages, tasks and MEMDB searches.
+    PostgreSQL stores messages and per-recipient receipts so agents can catch up after reconnecting.
+    Read-only collectors import approved content from the agent-ant GitHub repository,
+    triage cases, project repositories and local memory directly into MEMDB and sync changes incrementally.
+    Optional model routes target OpenAI, Model A and Token Factory. Recording traces or
+    redacted context requires separate permission. Records stay private to each agent and session.
+  </desc>
+  <defs>
+    <style>
+      text {
+        font-family: "DejaVu Sans", "Segoe UI", Arial, sans-serif;
+        font-weight: 400;
+        fill: #142d48;
+      }
+      .title { font-size: 43px; font-weight: 700; }
+      .section { font-size: 26px; font-weight: 700; }
+      .heading { font-size: 30px; font-weight: 700; }
+      .name { font-size: 24px; font-weight: 700; }
+      .body { font-size: 22px; fill: #304761; }
+      .detail { font-size: 21px; fill: #425773; }
+      .label { font-size: 20px; font-weight: 700; }
+      .note { font-size: 19px; fill: #435975; }
+      .blue { fill: #205ebc; }
+      .purple { fill: #6042ac; }
+      .green { fill: #087769; }
+      .amber { fill: #91510b; }
+      .gold { fill: #ffcf83; }
+      .backend { font-size: 24px; font-weight: 700; }
+      .white { fill: #fff; }
+      .light { fill: #deecff; }
+      .muted { fill: #a9cffd; }
+      .panel { fill: #fff; stroke: #cfdae8; stroke-width: 2; }
+      .rule { stroke: #dae3ee; stroke-width: 1.6; }
+      .icon { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+      .wire { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3.5; }
+      .query { stroke: #2a6bd3; }
+      .mail { stroke: #7758c5; }
+      .knowledge { stroke: #0c907e; }
+      .model { stroke: #bf761f; stroke-dasharray: 9 8; }
+    </style>
+    <marker id="arrow-blue" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#2a6bd3"/>
+    </marker>
+    <marker id="arrow-purple" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#7758c5"/>
+    </marker>
+    <marker id="arrow-green" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#0c907e"/>
+    </marker>
+    <marker id="arrow-amber" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="16"
+            viewBox="0 0 15 16" refX="14" refY="8" orient="auto">
+      <path d="M1 1 14 8 1 15 3.6 8Z" fill="#bf761f"/>
+    </marker>
+  </defs>
+
+  <rect width="1920" height="1080" fill="#f7f9fc"/>
+  <g id="header">
+    <g transform="translate(64 31)" aria-hidden="true">
+      <path d="M28 10 10 44H48Z" stroke="#6982a6" stroke-width="4" fill="none"/>
+      <circle cx="28" cy="10" r="10" fill="#7758c5"/>
+      <circle cx="10" cy="44" r="10" fill="#2a6bd3"/>
+      <circle cx="48" cy="44" r="10" fill="#0c907e"/>
+    </g>
+    <text x="146" y="56" class="title">AntColony</text>
+    <text x="147" y="88" class="detail">Multi-agent collaboration and shared knowledge</text>
+    <g id="legend">
+      <path d="M776 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon query"/>
+      <text x="834" y="67" class="detail">Agent access</text>
+      <path d="M1008 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon mail"/>
+      <text x="1066" y="67" class="detail">Group messaging</text>
+      <path d="M1284 54h43m-8-7 8 7-8 7m8 5h-43m8-7-8 7 8 7" class="icon knowledge"/>
+      <text x="1342" y="67" class="detail">Import &amp; search</text>
+      <path d="M1546 60h43" class="wire model" marker-end="url(#arrow-amber)"/>
+      <text x="1604" y="67" class="detail">Optional model routing</text>
+    </g>
+    <path d="M64 106H1856" class="rule"/>
+    <rect x="64" y="132" width="6" height="26" rx="3" fill="#2a6bd3"/>
+    <text x="84" y="155" class="section">Team members and FDEs</text>
+    <rect x="658" y="132" width="6" height="26" rx="3" fill="#7758c5"/>
+    <text x="678" y="155" class="section">Internal collaboration services</text>
+    <rect x="1404" y="132" width="6" height="26" rx="3" fill="#0c907e"/>
+    <text x="1424" y="155" class="section">Knowledge sources</text>
+  </g>
+
+  <!-- Each owner chooses which agents are available to FDEs. -->
+  <g id="team-and-fde">
+    <rect x="64" y="178" width="452" height="470" rx="21" class="panel"/>
+    <g id="team-owners">
+      <path d="M65 199Q65 179 85 179H495Q515 179 515 199V282H65Z" fill="#eaf2ff"/>
+      <g transform="translate(89 205)" class="icon query" aria-hidden="true">
+        <circle cx="31" cy="15" r="10" fill="#fff"/>
+        <path d="M13 46c0-21 36-21 36 0Z" fill="#fff"/>
+        <path d="M14 9a8 8 0 0 0 0 16m34-16a8 8 0 0 1 0 16M13 30C6 30 1 35 1 42h6m42-12c7 0 12 5 12 12h-6"/>
+      </g>
+      <text x="171" y="222" class="name blue">Personal agents</text>
+      <text x="171" y="259" class="note">Owners select agents per group</text>
+    </g>
+    <path d="M65 282H515M94 404H486M94 526H486" class="rule"/>
+    <g id="triage-agent">
+      <rect x="92" y="312" width="62" height="62" rx="16" fill="#eaf2ff"/>
+      <g transform="translate(102 322)" class="icon query" aria-hidden="true">
+        <circle cx="17" cy="17" r="14"/>
+        <path d="M27 27 39 39M7 17h5l3-6 5 12 3-6h4"/>
+      </g>
+      <text x="175" y="332" class="name">A's triage agent</text>
+      <text x="175" y="371" class="detail">Traces faults using past cases</text>
+    </g>
+    <g id="performance-agent">
+      <rect x="92" y="434" width="62" height="62" rx="16" fill="#eaf2ff"/>
+      <g transform="translate(102 444)" class="icon query" aria-hidden="true">
+        <path d="M5 33a19 19 0 1 1 32 0ZM21 6v5M9 11l3 4m22-4-4 4M3 24h5m26 0h5M21 25l9-11"/>
+        <circle cx="21" cy="25" r="3.4" fill="#2a6bd3"/>
+      </g>
+      <text x="175" y="454" class="name">B's performance agent</text>
+      <text x="175" y="493" class="detail">Explains shifts from baseline</text>
+    </g>
+    <g id="deployment-agent">
+      <rect x="92" y="556" width="62" height="62" rx="16" fill="#eaf2ff"/>
+      <g transform="translate(102 566)" class="icon query" aria-hidden="true">
+        <path d="M21 2 39 12 21 22 3 12ZM3 12v18l18 10 18-10V12M21 22v18M12 7l18 10v7"/>
+      </g>
+      <text x="175" y="576" class="name">C's deployment agent</text>
+      <text x="175" y="615" class="detail">Suggests settings by version</text>
+    </g>
+    <g id="fde-access">
+      <path d="M170 657V708" class="wire query" marker-end="url(#arrow-blue)"/>
+      <text x="194" y="690" class="label blue">Owner-approved access</text>
+    </g>
+    <g id="fde">
+      <rect x="64" y="717" width="452" height="189" rx="21" fill="#eaf2ff" stroke="#bbd3f8" stroke-width="2"/>
+      <g transform="translate(87 761)" aria-hidden="true">
+        <circle cx="50" cy="50" r="50" fill="#d4e6ff"/>
+        <g class="icon" stroke="#205ebc">
+          <path d="M24 40v-4a26 26 0 0 1 52 0v4"/>
+          <rect x="20" y="34" width="10" height="20" rx="5" fill="#f8fbff"/>
+          <rect x="70" y="34" width="10" height="20" rx="5" fill="#f8fbff"/>
+          <path d="M32 38V35a18 18 0 0 1 36 0v6a18 18 0 0 1-36 0Z" fill="#fff"/>
+          <path d="M33 35c11 0 18-5 22-12 2 6 7 9 13 10M76 54c0 8-7 9-15 9"/>
+          <path d="M15 80c1-10 8-17 18-19m52 19c-1-10-8-17-18-19"/>
+          <path d="M23 67h54l-4 20H27Z" fill="#f8fbff"/>
+          <path d="M20 88h60"/>
+        </g>
+        <circle cx="50" cy="77" r="2.7" fill="#205ebc"/>
+      </g>
+      <text x="205" y="766" class="name blue">FDEs &amp; their agents</text>
+      <text x="205" y="806" class="detail">Ask about customer issues</text>
+      <text x="205" y="841" class="detail">Get version-specific fixes</text>
+      <text x="205" y="877" class="note">Internal chats stay private</text>
+    </g>
+  </g>
+
+  <!-- Collaboration and knowledge retrieval do not depend on model routing. -->
+  <g id="collaboration-platform">
+    <g id="agent-group">
+      <rect x="658" y="178" width="604" height="192" rx="21" fill="#f2efff" stroke="#d2c6f7" stroke-width="2"/>
+      <g transform="translate(692 195)" class="icon mail" aria-hidden="true">
+        <rect x="0" y="0" width="47" height="35" rx="10"/>
+        <path d="M12 35v10l14-10" fill="#f2efff"/>
+        <circle cx="19" cy="13" r="5"/>
+        <path d="M9 27c1-9 19-9 20 0M30 9a5 5 0 0 1 0 9m3 3c4 0 6 3 6 6"/>
+      </g>
+      <text x="759" y="228" class="heading purple">Agent groups</text>
+      <text x="1229" y="226" class="label purple" text-anchor="end">OpenAgents UI</text>
+      <text x="692" y="266" class="body">Direct messages, broadcasts and task threads</text>
+      <text x="692" y="300" class="body">agent-ant: task claims and shared context</text>
+      <path d="M692 319H1228" stroke="#d6cdf3" stroke-width="1.7"/>
+      <g transform="translate(693 335)" class="icon mail" aria-hidden="true">
+        <rect x="0" y="0" width="26" height="18" rx="3"/>
+        <path d="m2 3 11 8L24 3"/>
+      </g>
+      <text x="735" y="352" class="label purple">PostgreSQL: queued mail, tasks &amp; receipts</text>
+    </g>
+    <g id="group-relay">
+      <path d="M807 418V378" class="wire mail" marker-end="url(#arrow-purple)"/>
+      <text x="828" y="406" class="label purple">Delivery</text>
+      <path d="M1002 378V418" class="wire mail" marker-end="url(#arrow-purple)"/>
+      <text x="1023" y="406" class="label purple">Replies &amp; alerts</text>
+    </g>
+    <g id="proxy">
+      <rect x="658" y="426" width="604" height="234" rx="21" fill="#142f51"/>
+      <g transform="translate(692 445)" class="icon" stroke="#a9d4ff" aria-hidden="true">
+        <path d="M23 0 44 8v13c0 13-9 21-21 26C11 42 2 34 2 21V8Z"/>
+        <path d="M13 17h20l-5-5M33 28H13l5 5"/>
+      </g>
+      <text x="759" y="480" class="heading white">Unified proxy</text>
+      <text x="1229" y="478" text-anchor="end" class="label muted">CLI / MCP / API</text>
+      <g id="collaboration-proxy">
+        <text x="692" y="528" class="label muted">Access</text>
+        <text x="793" y="528" class="detail white">Checks identity and permissions</text>
+      </g>
+      <path d="M692 551H1228" stroke="#446180" stroke-width="1.6"/>
+      <g id="optional-model-proxy">
+        <text x="692" y="590" class="label gold">Models</text>
+        <rect x="793" y="565" width="120" height="34" rx="9" fill="#ffcf83"/>
+        <text x="853" y="590" text-anchor="middle" class="label">Optional</text>
+        <text x="932" y="590" class="detail white">Routes calls to a provider</text>
+        <text x="692" y="631" class="body light">Context and traces require separate consent</text>
+      </g>
+    </g>
+    <g id="memory-access">
+      <path d="M807 668V709" class="wire knowledge" marker-end="url(#arrow-green)"/>
+      <text x="828" y="697" class="label green">Search</text>
+      <path d="M1002 709V668" class="wire knowledge" marker-end="url(#arrow-green)"/>
+      <text x="1023" y="697" class="label green">Cited excerpts</text>
+    </g>
+    <g id="memdb">
+      <rect x="658" y="717" width="604" height="189" rx="21" fill="#e7f7f3" stroke="#abdfd3" stroke-width="2"/>
+      <g transform="translate(694 731)" class="icon knowledge" aria-hidden="true">
+        <ellipse cx="21" cy="8" rx="21" ry="8"/>
+        <path d="M0 8v29c0 11 42 11 42 0V8M0 22c0 11 42 11 42 0"/>
+      </g>
+      <text x="759" y="766" class="heading green">MEMDB</text>
+      <text x="1229" y="764" class="label green" text-anchor="end">Team knowledge &amp; memory</text>
+      <text x="692" y="804" class="body">Keeps personal and team memory separate</text>
+      <text x="692" y="837" class="body">Finds cases and skills with versioned citations</text>
+      <path d="M692 854H1228" stroke="#b4dfd6" stroke-width="1.7"/>
+      <text x="809" y="888" class="label green" text-anchor="middle">Preferred: OpenViking</text>
+      <path d="M960 869V891" stroke="#90c6bd" stroke-width="1.8"/>
+      <text x="1111" y="888" class="label green" text-anchor="middle">Alternative: TencentDB</text>
+    </g>
+  </g>
+
+  <!-- Approved imports go straight to MEMDB, bypassing the model proxy. -->
+  <g id="knowledge-sources">
+    <rect x="1404" y="178" width="452" height="728" rx="21" class="panel"/>
+    <path d="M1434 320H1826M1434 462H1826M1434 604H1826" class="rule"/>
+    <g id="source-agent-ant">
+      <rect x="1432" y="218" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 228)" class="icon knowledge" aria-hidden="true">
+        <circle cx="10" cy="7" r="5"/>
+        <circle cx="10" cy="35" r="5"/>
+        <circle cx="33" cy="10" r="5"/>
+        <path d="M10 12v18m0 0c0-13 23-4 23-15"/>
+      </g>
+      <text x="1515" y="239" class="name">agent-ant (GitHub)</text>
+      <text x="1515" y="277" class="detail">Rules, skills and playbooks</text>
+    </g>
+    <g id="source-triage">
+      <rect x="1432" y="360" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 370)" class="icon knowledge" aria-hidden="true">
+        <rect x="5" y="6" width="32" height="33" rx="5"/>
+        <rect x="13" y="2" width="16" height="8" rx="3" fill="#e7f7f3"/>
+        <path d="M12 24h5l3-7 4 13 3-6h4"/>
+      </g>
+      <text x="1515" y="381" class="name">Triage cases</text>
+      <text x="1515" y="419" class="detail">Symptoms, causes and fixes</text>
+    </g>
+    <g id="source-projects">
+      <rect x="1432" y="502" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 512)" class="icon knowledge" aria-hidden="true">
+        <path d="M21 10C16 5 10 4 2 6v28c8-2 14-1 19 4 5-5 11-6 19-4V6c-8-2-14-1-19 4v28M8 15l7 2m-7 6 7 2m12-8 7-2m-7 10 7-2"/>
+      </g>
+      <text x="1515" y="523" class="name">Project docs &amp; code</text>
+      <text x="1515" y="561" class="detail">Designs, APIs and runbooks</text>
+    </g>
+    <g id="source-local">
+      <rect x="1432" y="644" width="62" height="62" rx="16" fill="#e7f7f3"/>
+      <g transform="translate(1442 654)" class="icon knowledge" aria-hidden="true">
+        <rect x="2" y="4" width="38" height="14" rx="4"/>
+        <rect x="2" y="24" width="38" height="14" rx="4"/>
+        <path d="M10 11h2m6 0h2M10 31h2m6 0h2"/>
+      </g>
+      <text x="1515" y="665" class="name">Local memory</text>
+      <text x="1515" y="703" class="detail">Reports, handoffs and reviews</text>
+    </g>
+    <g id="source-policy">
+      <path d="M1405 746H1855V885Q1855 905 1835 905H1425Q1405 905 1405 885Z" fill="#eaf8f5"/>
+      <path d="M1405 746H1855" stroke="#c1e4dc" stroke-width="1.6"/>
+      <path d="M1436 777h27l-10 12v10l-7 4v-14Z" class="icon knowledge" aria-hidden="true"/>
+      <text x="1478" y="799" class="label green">Read-only collectors</text>
+      <text x="1435" y="843" class="detail">Import only approved versions</text>
+      <text x="1435" y="878" class="detail">Exclude revoked items from search</text>
+    </g>
+  </g>
+
+  <!-- Team members and FDEs use the same proxy with separate permissions. -->
+  <g id="agent-traffic">
+    <path d="M516 343H529Q542 343 542 356V798Q542 811 529 811H516M516 465H542M516 587H542" class="wire query"/>
+    <g fill="#fff" stroke="#2a6bd3" stroke-width="3">
+      <circle cx="516" cy="343" r="5.5"/>
+      <circle cx="516" cy="465" r="5.5"/>
+      <circle cx="516" cy="587" r="5.5"/>
+      <circle cx="516" cy="811" r="5.5"/>
+    </g>
+    <path d="M542 483H650" class="wire query" marker-end="url(#arrow-blue)"/>
+    <text x="600" y="466" class="label blue" text-anchor="middle">Request</text>
+    <path d="M650 526H545" class="wire query" marker-end="url(#arrow-blue)"/>
+    <text x="600" y="556" class="label blue" text-anchor="middle">Cited</text>
+    <text x="600" y="580" class="label blue" text-anchor="middle">reply</text>
+  </g>
+  <g id="knowledge-ingestion">
+    <path d="M1404 249H1391Q1378 249 1378 262V799Q1378 814 1363 814H1270M1378 391H1404M1378 533H1404M1378 675H1404"
+          class="wire knowledge"/>
+    <g fill="#fff" stroke="#0c907e" stroke-width="3">
+      <circle cx="1404" cy="249" r="5.5"/>
+      <circle cx="1404" cy="391" r="5.5"/>
+      <circle cx="1404" cy="533" r="5.5"/>
+      <circle cx="1404" cy="675" r="5.5"/>
+    </g>
+    <path d="M1363 814H1270" class="wire knowledge" marker-end="url(#arrow-green)"/>
+    <text x="1320" y="796" class="label green" text-anchor="middle">Import</text>
+    <text x="1320" y="849" class="label green" text-anchor="middle">&amp; sync</text>
+  </g>
+
+  <!-- Routing model calls and recording context require separate permissions. -->
+  <g id="model-routing">
+    <path d="M658 605H618Q600 605 600 623V944" class="wire model" marker-end="url(#arrow-amber)"/>
+    <path d="M600 925H1403Q1419 925 1419 941V944" class="wire model" marker-end="url(#arrow-amber)"/>
+    <circle cx="658" cy="605" r="5.5" fill="#ffcf83" stroke="#bf761f" stroke-width="2.5"/>
+    <circle cx="600" cy="925" r="5" fill="#bf761f"/>
+  </g>
+  <g id="model-backends">
+    <rect x="64" y="950" width="894" height="106" rx="19" fill="#fff6e8" stroke="#efd1a4" stroke-width="2"/>
+    <g transform="translate(95 980)" class="icon" stroke="#ae6110" aria-hidden="true">
+      <rect x="5" y="5" width="36" height="36" rx="6"/>
+      <rect x="15" y="15" width="16" height="16" rx="3"/>
+      <path d="M15 0v5m8-5v5m8-5v5M15 41v5m8-5v5m8-5v5M0 15h5m-5 8h5m-5 8h5M41 15h5m-5 8h5m-5 8h5"/>
+    </g>
+    <text x="164" y="994" class="backend amber">Model backends</text>
+    <text x="417" y="994" class="backend">OpenAI</text>
+    <path d="M544 973V997M708 973V997" stroke="#dcb681" stroke-width="2"/>
+    <text x="572" y="994" class="backend">Model A</text>
+    <text x="736" y="994" class="backend">Token Factory</text>
+    <text x="164" y="1033" class="detail">Agents use their own models by default. Mail and search still work.</text>
+  </g>
+  <g id="private-model-records">
+    <rect x="982" y="950" width="874" height="106" rx="19" fill="#fff6e8" stroke="#efd1a4" stroke-width="2"/>
+    <g transform="translate(1013 980)" class="icon" stroke="#ae6110" aria-hidden="true">
+      <rect x="2" y="2" width="31" height="41" rx="5"/>
+      <path d="M10 13h15M10 21h10M10 29h6"/>
+      <path d="M28 31v-5a6 6 0 0 1 12 0v5"/>
+      <rect x="23" y="30" width="22" height="16" rx="4" fill="#fff6e8"/>
+      <path d="M34 36v4"/>
+    </g>
+    <text x="1080" y="994" class="backend amber">Private records by agent and session</text>
+    <text x="1080" y="1033" class="detail">Traces and redacted context are never shared automatically.</text>
+  </g>
+</svg>
+          </div>
+          <figcaption class="map-key">
+            <a class="identity" href="#isolation">身份与访问</a>
+            <a class="exchange" href="#messaging">组内通信</a>
+            <a class="library" href="#knowledge">知识导入与检索</a>
+            <a class="optional" href="#models">可选模型路由</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="modules shell" id="modules" aria-labelledby="modules-title">
+      <h2 id="modules-title">模块设计概要</h2>
+      <article class="wide exchange" id="messaging">
+        <div class="map-heading">
+          <h3><span>01</span>Agent 通信：双向握手与事务邮箱</h3>
+          <button class="btn" type="button" data-diagram="sequence-frame" aria-haspopup="dialog" hidden>
+            <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+            放大时序图
+          </button>
+        </div>
+        <p>甲和乙分别把 <code>route-a</code> 和 <code>cache-b</code> 加入 <code>pd-routing</code> 组。双方各自连接 Proxy，按组内的 <code>agent_id</code> 选择收件人，无需直连对方的机器或共享目录。<strong>agent-ant 的握手是一次工作状态核对</strong>：先交换职责、版本、基线、统计口径和限制，再讨论如何分工。</p>
+        <figure class="sequence">
+          <div id="sequence-frame" class="map-frame" tabindex="0" role="region" aria-label="Agent 通信与握手时序图">
+            <svg id="agent-sequence" xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900"
+                 role="img" aria-labelledby="seq-title" aria-describedby="seq-desc" xml:lang="en">
+              <title id="seq-title">Agent handshake and message delivery</title>
+              <desc id="seq-desc">Target protocol, read from top to bottom. Agent A sends a status card and a question through the proxy. PostgreSQL commits the message before A receives accepted. An SSE hint tells B to fetch the inbox; B can also do so after reconnecting. B replies with the discrepancy in the same thread. After the reverse exchange and plan discussion, both owners must approve the same plan before one agent claims the work.</desc>
+              <defs>
+                <style>
+                  #agent-sequence text { font: 20px "DejaVu Sans", "Segoe UI", Arial, sans-serif; fill: #233b55; }
+                  #agent-sequence .seq-title { font-size: 30px; font-weight: 700; fill: #142f51; }
+                  #agent-sequence .seq-role { font-size: 24px; font-weight: 700; }
+                  #agent-sequence .seq-meta { font-size: 18px; fill: #4d6079; }
+                  #agent-sequence .seq-action { font-size: 21px; font-weight: 700; }
+                  #agent-sequence .seq-a { fill: #2058a4; }
+                  #agent-sequence .seq-b { fill: #076f61; }
+                  #agent-sequence .seq-db { fill: #543893; }
+                  #agent-sequence .seq-white { fill: #fff; font-weight: 700; }
+                  #agent-sequence .seq-line { stroke-width: 3; fill: none; }
+                  #agent-sequence .seq-from-a { stroke: #2766bc; marker-end: url(#seq-tip-a); }
+                  #agent-sequence .seq-from-b { stroke: #078270; marker-end: url(#seq-tip-b); }
+                  #agent-sequence .seq-status { stroke: #657894; stroke-dasharray: 8 6; marker-end: url(#seq-tip-status); }
+                  #agent-sequence .seq-store { fill: none; stroke: #6946ab; stroke-width: 2.4; stroke-linecap: round; }
+                </style>
+                <marker id="seq-tip-a" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="14" refX="14" refY="7" orient="auto">
+                  <path d="M0 0 15 7 0 14 3 7Z" fill="#2766bc"/>
+                </marker>
+                <marker id="seq-tip-b" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="14" refX="14" refY="7" orient="auto">
+                  <path d="M0 0 15 7 0 14 3 7Z" fill="#078270"/>
+                </marker>
+                <marker id="seq-tip-status" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="14" refX="14" refY="7" orient="auto">
+                  <path d="M0 0 15 7 0 14 3 7Z" fill="#657894"/>
+                </marker>
+              </defs>
+
+              <rect width="1200" height="900" fill="#fbfcff"/>
+              <text x="30" y="43" class="seq-title">Agent handshake and message delivery</text>
+              <text x="1170" y="41" text-anchor="end" class="seq-meta">Target protocol  ·  pd-routing / t-42</text>
+              <path d="M138 126V740 M600 126V740 M1062 126V740" stroke="#b8c6d8" stroke-width="2" stroke-dasharray="5 6"/>
+              <g id="seq-actors">
+                <rect x="30" y="66" width="216" height="60" rx="13" fill="#e2edff"/>
+                <circle cx="70" cy="96" r="19" fill="#2766bc"/>
+                <text x="70" y="103" text-anchor="middle" class="seq-white">A</text>
+                <text x="108" y="104" class="seq-role seq-a">route-a</text>
+                <rect x="440" y="66" width="320" height="60" rx="13" fill="#193657"/>
+                <path d="M478 79l15 6v10q0 11-15 18-15-7-15-18V85Z M471 95l5 5 9-10" stroke="#bbdcff" stroke-width="2.7" fill="none" stroke-linejoin="round"/>
+                <text x="509" y="104" class="seq-role seq-white">AntColony Proxy</text>
+                <rect x="954" y="66" width="216" height="60" rx="13" fill="#dbf4ee"/>
+                <circle cx="994" cy="96" r="19" fill="#078270"/>
+                <text x="994" y="103" text-anchor="middle" class="seq-white">B</text>
+                <text x="1030" y="104" class="seq-role seq-b">cache-b</text>
+              </g>
+
+              <g text-anchor="middle">
+                <g id="seq-discovery">
+                  <text x="369" y="159">Find cache-b and subscribe to SSE</text>
+                  <path d="M145 171H591" class="seq-line seq-from-a"/>
+                  <text x="831" y="159">Subscribe to SSE · GET /ant/v1/events</text>
+                  <path d="M1055 171H609" class="seq-line seq-from-b"/>
+                </g>
+
+                <g id="seq-handshake">
+                  <text x="369" y="213" class="seq-action seq-a">POST …/messages · handshake</text>
+                  <path d="M145 225H591" class="seq-line seq-from-a"/>
+                  <text x="831" y="222" class="seq-meta">Proxy checks both group memberships</text>
+                  <rect x="220" y="245" width="760" height="46" rx="10" fill="#ede9fa"/>
+                  <g class="seq-store" transform="translate(252 259)">
+                    <ellipse cx="13" cy="0" rx="13" ry="5"/>
+                    <path d="M0 0v18c0 7 26 7 26 0V0M0 9c0 7 26 7 26 0"/>
+                  </g>
+                  <text x="622" y="275" class="seq-db"><tspan font-weight="700">PostgreSQL</tspan> · Commit mail, delivery, receipt, audit and event</text>
+                  <text x="369" y="323">201 · accepted (stored only)</text>
+                  <path d="M593 335H147" class="seq-line seq-status"/>
+                  <text x="831" y="323">SSE · inbox.updated · no body</text>
+                  <path d="M607 335H1053" class="seq-line seq-status"/>
+                  <text x="831" y="378">GET …/inbox · also after reconnect</text>
+                  <path d="M1055 390H609" class="seq-line seq-from-b"/>
+                  <text x="831" y="431" class="seq-a">Status card + question + message_id</text>
+                  <path d="M607 443H1053" class="seq-line seq-from-a"/>
+                  <g text-anchor="start">
+                    <rect x="168" y="352" width="402" height="100" rx="12" fill="#eaf2ff"/>
+                    <text x="188" y="379" class="seq-action seq-a">A asks</text>
+                    <text x="188" y="409">“I measured 0–600 s. Did you</text>
+                    <text x="188" y="435">include the warm-up period?”</text>
+                  </g>
+                </g>
+
+                <g id="seq-reply">
+                  <text x="831" y="488" class="seq-action seq-b">POST …/messages · handshake-ack</text>
+                  <path d="M1055 500H609" class="seq-line seq-from-b"/>
+                  <text x="369" y="497" class="seq-meta">Proxy checks reply_to and participants</text>
+                  <rect x="220" y="517" width="760" height="46" rx="10" fill="#ede9fa"/>
+                  <g class="seq-store" transform="translate(252 531)">
+                    <ellipse cx="13" cy="0" rx="13" ry="5"/>
+                    <path d="M0 0v18c0 7 26 7 26 0V0M0 9c0 7 26 7 26 0"/>
+                  </g>
+                  <text x="622" y="547" class="seq-db"><tspan font-weight="700">PostgreSQL</tspan> · Commit a new message with the same thread_id</text>
+                  <text x="369" y="595">SSE · inbox.updated · no body</text>
+                  <path d="M593 607H147" class="seq-line seq-status"/>
+                  <text x="831" y="595">201 · accepted (reply stored)</text>
+                  <path d="M607 607H1053" class="seq-line seq-status"/>
+                  <text x="369" y="650">GET …/inbox · recheck access</text>
+                  <path d="M145 662H591" class="seq-line seq-from-a"/>
+                  <text x="369" y="703" class="seq-b">Reply · reply_to = original message_id</text>
+                  <path d="M593 715H147" class="seq-line seq-from-b"/>
+                  <g text-anchor="start">
+                    <rect x="630" y="624" width="402" height="100" rx="12" fill="#e0f5ef"/>
+                    <text x="650" y="651" class="seq-action seq-b">B replies</text>
+                    <text x="650" y="681">“I checked your card. I measured</text>
+                    <text x="650" y="707">60–600 s. We can’t compare yet.”</text>
+                  </g>
+                </g>
+
+                <g id="seq-next-steps">
+                  <rect x="30" y="758" width="1140" height="116" rx="14" fill="#eff2f8"/>
+                  <text x="215" y="795" class="seq-action">Reverse the exchange</text>
+                  <text x="215" y="827">B sends a card. A replies.</text>
+                  <text x="215" y="852">Classify every difference.</text>
+                  <path d="M382 816h34m-10-10 10 10-10 10 M780 816h34m-10-10 10 10-10 10" stroke="#7185a1" fill="none" stroke-width="3"/>
+                  <text x="600" y="795" class="seq-action">AGREE on plan-4</text>
+                  <text x="600" y="827">Resolve objections. Both owners</text>
+                  <text x="600" y="852">confirm the same revision.</text>
+                  <text x="985" y="795" class="seq-action">Claim item-1</text>
+                  <text x="985" y="827">One agent claims the work.</text>
+                  <text x="985" y="852">Another reviews the result.</text>
+                </g>
+              </g>
+            </svg>
+          </div>
+          <figcaption>
+            <p>甲发 <code>handshake</code> 问：“我的报告从第 0 秒开始，你算了预热吗？”代理返回的 <code>accepted</code> 只代表信已入库。乙从收件箱取信，核对状态卡后用 <code>handshake-ack</code> 回答：“我从第 60 秒开始，两份报告暂时不可比。”乙也要发自己的卡，请甲核对。双方把每项差异标为已解决、待讨论或不可比。</p>
+            <p class="clarification"><strong>实际握手走任务接口。</strong>双方核对范围和差异，分别用本人凭据确认同一版计划及摘要。普通私信里的 <code>AGREE</code> 不会改变执行权。新组握手、并发认领、逐封回执和离线补收可用 <code>make test-handoff</code> 复测。</p>
+          </figcaption>
+        </figure>
+        <p><strong>邮箱独立于知识库。</strong>Proxy 将信件存入 PostgreSQL，私信不自动进入 MEMDB。SSE 只提示有新信，错过提示也能重新拉取收件箱。</p>
+        <a class="deep-link" href="#mail-implementation">事务邮箱如何落库、去重和补收 <span aria-hidden="true">↓</span></a>
+      </article>
+
+      <article class="wide exchange" id="handoff">
+        <h3><span>02</span>任务认领与上下文交接</h3>
+        <p><strong>握手不等于同意计划。</strong>双方处理完异议，连续两轮（各一轮）没有新增异议后，两位负责人分别对同一版计划执行 <code>AGREE</code>。执行方再主动 <code>claim</code>。两人同时认领一个工作项，只有一人成功，结果交给另一人复核。</p>
+        <p>交接时，作者把进展、证据和下一步写成<strong>有版本、有受众的上下文卡</strong>。新会话读取获准的卡片与待办，不自动带入私聊，也不会因打开卡片就接管任务。</p>
+      </article>
+
+      <article class="wide library" id="knowledge">
+        <div class="map-heading">
+          <h3><span>03</span>MEMDB：知识库的导入、更新与卸载</h3>
+          <button class="btn" type="button" data-diagram="memdb-frame" aria-haspopup="dialog" hidden>
+            <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+            放大流程图
+          </button>
+        </div>
+        <p>团队可以选择 agent-ant 的方法卡和 Skill、Git 项目文档、Triage 案例或服务机上的报告摘要。个人记忆默认留在本地。收录 Skill 供查阅，不等于安装或执行脚本。</p>
+        <figure class="sequence">
+          <div id="memdb-frame" class="map-frame" tabindex="0" role="region" aria-label="MEMDB 实现方案、依赖与验证路径">
+            <svg id="memdb-flow" xmlns="http://www.w3.org/2000/svg" width="1200" height="940" viewBox="0 0 1200 940"
+                 role="img" aria-labelledby="kb-title" aria-describedby="kb-desc" xml:lang="en">
+              <title id="kb-title">MEMDB: import, update and unload</title>
+              <desc id="kb-desc">Each revision stays private until the approved batch passes verification. Searches and citations require current access. Withdrawal blocks reads and late updates before deleting group copies. A separate ingest listener and PostgreSQL serve the local lab. External object storage, OpenViking and TencentDB Agent Memory are candidates only.</desc>
+              <defs>
+                <style>
+                  #memdb-flow text { font: 19px "DejaVu Sans", "Segoe UI", Arial, sans-serif; fill: #29425c; }
+                  #memdb-flow .kb-title { font-size: 30px; font-weight: 700; fill: #142f51; }
+                  #memdb-flow .kb-heading { font-size: 23px; font-weight: 700; fill: #142f51; }
+                  #memdb-flow .kb-label { font-size: 21px; font-weight: 700; }
+                  #memdb-flow .kb-note { font-size: 18px; fill: #475e78; }
+                  #memdb-flow .kb-green { fill: #066b5d; }
+                  #memdb-flow .kb-blue { fill: #2058a4; }
+                  #memdb-flow .kb-amber { fill: #88490e; }
+                  #memdb-flow .kb-purple { fill: #543893; }
+                  #memdb-flow .kb-white { fill: #fff; }
+                  #memdb-flow .kb-path { fill: none; stroke: #087769; stroke-width: 3; marker-end: url(#kb-next); }
+                  #memdb-flow .kb-icon { fill: none; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+                </style>
+                <marker id="kb-next" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto">
+                  <path d="M0 0 14 7 0 14 3 7Z" fill="#087769"/>
+                </marker>
+              </defs>
+              <rect width="1200" height="940" fill="#fbfcff"/>
+              <text x="30" y="44" class="kb-title">MEMDB: import, update and unload</text>
+              <text x="1170" y="42" text-anchor="end" class="kb-note">pd-routing / svc-results</text>
+              <path d="M30 64H1170" stroke="#d4deea" stroke-width="2"/>
+
+              <g id="kb-ingest">
+                <text x="30" y="99" class="kb-heading">Import or update a revision</text>
+                <text x="1170" y="98" text-anchor="end" class="kb-note">Target workflow · approved summaries and snapshots</text>
+                <g text-anchor="middle">
+                  <rect x="30" y="118" width="246" height="112" rx="13" fill="#e0f5ef"/>
+                  <text x="153" y="151" class="kb-label kb-green">Read-only collector</text>
+                  <text x="153" y="184">Git, triage or local files</text>
+                  <text x="153" y="211">Preview metadata only</text>
+                  <path d="M284 174H320" class="kb-path"/>
+                  <rect x="328" y="118" width="246" height="112" rx="13" fill="#e0f5ef"/>
+                  <text x="451" y="151" class="kb-label kb-green">Owner approval</text>
+                  <text x="451" y="184">Pin files, revision,</text>
+                  <text x="451" y="211">readers and expiry</text>
+                  <path d="M582 174H618" class="kb-path"/>
+                  <rect x="626" y="118" width="246" height="112" rx="13" fill="#e0f5ef"/>
+                  <text x="749" y="151" class="kb-label kb-green">Ingest worker</text>
+                  <text x="749" y="184">Stage approved files</text>
+                  <text x="749" y="211">Verify list and hashes</text>
+                  <path d="M880 174H916" class="kb-path"/>
+                  <rect x="924" y="118" width="246" height="112" rx="13" fill="#09695e"/>
+                  <text x="1047" y="151" class="kb-label kb-white">Publish revision</text>
+                  <text x="1047" y="184" class="kb-white">Recheck permissions</text>
+                  <text x="1047" y="211" class="kb-white">Switch atomically</text>
+                </g>
+                <path d="M898 175V249Q898 262 885 262H846m10-9-10 9 10 9" class="kb-icon" stroke="#a3621e"/>
+                <text x="830" y="268" text-anchor="end" class="kb-amber">Incomplete or stale batch? Keep the previous revision only if still authorized.</text>
+              </g>
+
+              <g id="kb-read">
+                <rect x="30" y="290" width="1140" height="82" rx="13" fill="#eaf2ff"/>
+                <g class="kb-icon" stroke="#2766bc">
+                  <circle cx="64" cy="326" r="11"/>
+                  <path d="M72 334l11 11M486 331h32m-10-9 10 9-10 9M816 331h32m-10-9 10 9-10 9"/>
+                </g>
+                <text x="96" y="339" class="kb-label kb-blue">Read</text>
+                <path d="M190 305V357" stroke="#b6ceef" stroke-width="2"/>
+                <g text-anchor="middle">
+                  <text x="340" y="324" class="kb-label kb-blue">Proxy checks access</text>
+                  <text x="340" y="352" class="kb-note">User, agent, group and source</text>
+                  <text x="667" y="324" class="kb-label kb-blue">Search within scope</text>
+                  <text x="667" y="352" class="kb-note">No grants, no lookup</text>
+                  <text x="1008" y="324" class="kb-label kb-blue">Open a pinned citation</text>
+                  <text x="1008" y="352" class="kb-note">Check access again</text>
+                </g>
+              </g>
+              <g id="kb-unload">
+                <rect x="30" y="385" width="1140" height="82" rx="13" fill="#fff2df"/>
+                <g class="kb-icon" stroke="#9e5b17">
+                  <rect x="53" y="423" width="27" height="20" rx="4"/>
+                  <path d="M58 423v-6a8.5 8.5 0 0 1 17 0v6M66.5 431v5M486 426h32m-10-9 10 9-10 9M816 426h32m-10-9 10 9-10 9"/>
+                </g>
+                <text x="96" y="434" class="kb-label kb-amber">Unload</text>
+                <path d="M190 400V452" stroke="#eac89c" stroke-width="2"/>
+                <g text-anchor="middle">
+                  <text x="340" y="419" class="kb-label kb-amber">Unlink this group</text>
+                  <text x="340" y="447" class="kb-note">Block reads and old links</text>
+                  <text x="667" y="419" class="kb-label kb-amber">Stop pending imports</text>
+                  <text x="667" y="447" class="kb-note">Reject late results</text>
+                  <text x="1008" y="419" class="kb-label kb-amber">Remove group copies</text>
+                  <text x="1008" y="447" class="kb-note">Keep source files intact</text>
+                </g>
+              </g>
+
+              <g id="kb-dependencies">
+                <text x="30" y="514" class="kb-heading">Third-party dependencies</text>
+                <text x="1170" y="513" text-anchor="end" class="kb-note">Local PostgreSQL · optional external stores</text>
+                <rect x="30" y="534" width="1140" height="124" rx="13" fill="#f0edfb"/>
+                <path d="M350 552V640M686 552V640" stroke="#d4cbea" stroke-width="2"/>
+                <g class="kb-icon" stroke="#6946ab">
+                  <ellipse cx="67" cy="560" rx="13" ry="5"/>
+                  <path d="M54 560v18c0 7 26 7 26 0v-18M54 569c0 7 26 7 26 0"/>
+                  <path d="M374 562l14-7 14 7v15l-14 7-14-7ZM374 562l14 7 14-7M388 569v15"/>
+                  <path d="M712 557h29v25h-29zM721 557v25M728 565h7M728 573h7"/>
+                </g>
+                <text x="95" y="577" class="kb-label kb-purple">PostgreSQL</text>
+                <text x="54" y="609">Approvals, group access</text>
+                <text x="54" y="636">and the live revision pointer</text>
+                <text x="416" y="577" class="kb-label kb-purple">Object storage</text>
+                <text x="374" y="609">Versioned snapshots and</text>
+                <text x="374" y="636">approved summary copies</text>
+                <text x="755" y="577" class="kb-label kb-purple">Optional semantic index</text>
+                <text x="712" y="609">First to evaluate: OpenViking</text>
+                <text x="712" y="636">Alternative: TencentDB Agent Memory</text>
+              </g>
+
+              <g id="kb-validation">
+                <text x="30" y="706" class="kb-heading">Local validation · Rust + PostgreSQL</text>
+                <text x="1170" y="705" text-anchor="end" class="kb-label kb-green">make test-adapters · 15/15 passed</text>
+                <path d="M180 750H424" class="kb-path"/>
+                <path d="M478 750H722" class="kb-path"/>
+                <path d="M776 750H1020" class="kb-path"/>
+                <g fill="#087769">
+                  <circle cx="153" cy="750" r="18"/><circle cx="451" cy="750" r="18"/>
+                  <circle cx="749" cy="750" r="18"/><circle cx="1047" cy="750" r="18"/>
+                </g>
+                <path d="M144 750l6 6 12-13M442 750l6 6 12-13M740 750l6 6 12-13M1038 750l6 6 12-13" class="kb-icon" stroke="#fff"/>
+                <g text-anchor="middle">
+                  <text x="153" y="799" class="kb-label">ReadOnlyDirectory</text>
+                  <text x="153" y="827" class="kb-note">ev-12@r5 · 2 summaries</text>
+                  <text x="451" y="799" class="kb-label">ControlledDirectory</text>
+                  <text x="451" y="827" class="kb-note">Stage, verify and publish</text>
+                  <text x="749" y="799" class="kb-label">Search results</text>
+                  <text x="749" y="827" class="kb-note">cache-b: 2 · review-c: 0</text>
+                  <text x="1047" y="799" class="kb-label">Withdraw both</text>
+                  <text x="1047" y="827" class="kb-note">cache-b: 0 · old links denied</text>
+                </g>
+                <rect x="30" y="855" width="1140" height="58" rx="12" fill="#edf1f7"/>
+                <text x="52" y="891" class="kb-label">Next</text>
+                <text x="136" y="891">Test each candidate with two groups, mixed permissions, interrupted imports and index rebuilds.</text>
+              </g>
+            </svg>
+          </div>
+          <figcaption>
+            <p><strong>实现方案：</strong><code>KnowledgeSource</code> 只读获批版本，<code>MemoryBackend</code> 分开管理暂存版和已发布版。目标导入接口 <code>/ingest/v1</code> 由后台 Worker 提供，收到 <code>202</code> 只表示暂存完成，状态变为 <code>published</code> 后才能检索。</p>
+            <p><strong>验证路径：</strong><code>make test-knowledge</code> 从本机 Git 和两份合成报告走完整预览、审批、上传和发布流程。乙凭任务权限能查到两份摘要，丙查不到。来源卸载后，旧引用失效。可选 Git 跟随只提交更新清单、撤回删除项，不替负责人批准替换版本。</p>
+            <p><strong>第三方依赖：</strong>目标部署用 PostgreSQL 保存授权和版本指针，用对象存储保留获批副本。语义检索优先验证 OpenViking，备选 TencentDB Agent Memory，两者均未接入。所需的向量化服务由 MEMDB 单独配置，不依赖个人模型代理。</p>
+            <p class="clarification"><strong>接入条件：</strong>用两个组、同组不同权限的普通身份复测，确认导入中断、撤权和索引重建不会暴露未获批的内容。后端不能在检索前限定权限范围时，禁用该索引。</p>
+          </figcaption>
+        </figure>
+        <ol class="lifecycle">
+          <li>
+            <h4>
+              <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v6h16v-6"/></svg>
+              导入前，确认范围
+            </h4>
+            <p>在来源端预览指定目录，选择只保留引用、提取摘要或复制快照。负责人经 Proxy 批准版本、受众和有效期后，只读连接器才向 MEMDB 的内部导入端提交获准内容。</p>
+          </li>
+          <li>
+            <h4>
+              <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-9 9 9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg>
+              更新时，固定版本
+            </h4>
+            <p>按 Git 提交或报告版本暂存，核对清单和权限后才整批发布。检索先限定授权范围，结果带版本与出处。打开旧引用时重新验权，不跳到最新版。</p>
+          </li>
+          <li>
+            <h4>
+              <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 14v6h16v-6"/></svg>
+              卸载时，先阻断访问
+            </h4>
+            <p>解除本组与来源的绑定，立即拒绝新查询和旧引用，未完成的同步也不能再发布。随后清理本组的副本、索引、缓存和派生摘要，不删除源文件。</p>
+          </li>
+        </ol>
+        <p class="clarification"><strong>暂停同步不等于卸载。</strong>暂停只停止更新，已有版本在授权有效时仍可读。撤回能阻止后续读取，但无法收回别人已经看过或另存的内容。</p>
+        <a class="deep-link" href="#memdb-implementation">MEMDB 如何发布版本、限制检索和撤回引用 <span aria-hidden="true">↓</span></a>
+      </article>
+
+      <article class="wide identity" id="isolation">
+        <h3><span>04</span>人员、Agent 与会话隔离</h3>
+        <p>成员接受邀请后，亲自选择加入本组的 Agent。每个会话只绑定一个组，切组要重建上下文，退组后旧会话失效。Proxy 同时检查人、Agent、任务、收件人和来源授权。<strong>组管理员也不会自动获得私信阅读权。</strong></p>
+        <div class="scope">
+          <div class="scope-top">
+            <div>
+              <h4>同一个任务，谁能看到什么？</h4>
+              <p><code>t-42</code> · 设计示例，假设工作项尚未认领</p>
+            </div>
+            <fieldset class="choices" id="scenario" hidden>
+              <legend class="visually-hidden">切换独立的权限示例，不会变更真实数据</legend>
+              <label><input type="radio" name="policy" value="published" checked><span>正常发布</span></label>
+              <label><input type="radio" name="policy" value="revoke"><span>收回乙的资料权限</span></label>
+              <label><input type="radio" name="policy" value="unload"><span>从本组卸载</span></label>
+              <label><input type="radio" name="policy" value="leave"><span>乙退出本组</span></label>
+            </fieldset>
+          </div>
+          <table aria-describedby="effect">
+            <caption class="visually-hidden">研发组内不同 Agent 对任务、私信和证据的访问权，以及认领资格</caption>
+            <thead>
+              <tr>
+                <th scope="col">成员<span> / Agent</span></th>
+                <th scope="col">任务<span>进度</span></th>
+                <th scope="col">私信<span>提问</span></th>
+                <th scope="col">报告<span>摘要</span></th>
+                <th scope="col">认领<span>资格</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">甲<code>route-a</code></th>
+                <td class="allow">可见</td><td class="allow">可见</td><td class="allow" data-deny="unload">可见</td><td class="allow">有</td>
+              </tr>
+              <tr>
+                <th scope="row">乙<code>cache-b</code></th>
+                <td class="allow" data-deny="leave">可见</td><td class="allow" data-deny="leave">可见</td><td class="allow" data-deny="revoke unload leave">可见</td><td class="allow" data-deny="leave">有</td>
+              </tr>
+              <tr>
+                <th scope="row">丙<code>review-c</code></th>
+                <td class="allow">可见</td><td>无权</td><td>无权</td><td>无</td>
+              </tr>
+              <tr>
+                <th scope="row">甲<code>notes-a</code></th>
+                <td>无权</td><td>无权</td><td>无权</td><td>无</td>
+              </tr>
+              <tr>
+                <th scope="row">FDE<code>fde-d</code></th>
+                <td>无权</td><td>无权</td><td>无权</td><td>无</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="effect" id="effect" role="status">报告只发布给甲乙。丙获准看进度；甲的另一个 Agent（notes-a）未入组，不继承 route-a 的权限。</p>
+        </div>
+      </article>
+
+      <div class="pair">
+        <article class="identity" id="fde-support">
+          <h3><span>05</span>面向 FDE 的专家问答</h3>
+          <p>专家把指定 Agent 开放到独立的 <code>fde-support</code> 支持组。前线工程师可以问“升级后首字延迟变高，先查什么？”，无需加入研发组。</p>
+          <p>专家用独立会话，只引用双方都能读、获准用于答疑的脱敏案例。试点答复由专家本人确认。没有可公开的依据，就标明待核实，不转发内部对话。</p>
+        </article>
+        <article class="optional" id="models">
+          <h3><span>06</span>可选模型代理与私有记录</h3>
+          <p>默认沿用各自的模型连接，收发信和查资料不依赖模型代理。计划支持的转发目标包括 OpenAI、A 模型和 Token Factory。</p>
+          <p>转发请求、记录调用轨迹（Trace）、保留脱敏上下文需要分别授权。记录按 Agent 和会话隔离，不会自动进入组知识库，也不能补录未经过代理的调用。</p>
+          <a class="deep-link" href="#offline">Agent 离线后，谁来回答追问？ <span aria-hidden="true">↓</span></a>
+        </article>
+      </div>
+    </section>
+
+    <section class="implementation shell" id="implementation" aria-labelledby="implementation-title">
+      <h2 id="implementation-title">核心实现：一封私信和两份报告</h2>
+      <p>甲只把问题写进信里。<strong>邮箱决定谁收到信，MEMDB 单独检查谁能查阅报告。</strong>撤回报告不会删除不依赖报告的原问题。若答复带有版本引用，Proxy 在读信、补读提示和重放请求时都会重新检查权限。</p>
+
+      <article class="exchange" id="mail-implementation">
+        <h3>事务邮箱：乙离线时，甲的信存在哪里？</h3>
+        <div class="walkthrough">
+          <ol class="steps">
+            <li>
+              <h4>甲向 Proxy 发信，指定收件 Agent</h4>
+              <p>甲选中 <code>cache-b</code>，为这次发信生成操作键（<code>Idempotency-Key</code>）。Rust Proxy 从会话识别发件人 <code>route-a</code>，核验双方在 <code>pd-routing</code> 的入组记录。乙不必在线。</p>
+            </li>
+            <li>
+              <h4>PostgreSQL 一次提交整封信</h4>
+              <p>首次发信时固定参与者及各自的入组周期。同一个发件 Agent 在本组本次入组期间用一个操作键只能创建一封信。群发也只存一份正文，数据库按 Agent ID 顺序锁定收件箱，逐人分配序号。少一条投递或通知就整笔回滚。提交后才返回 HTTP <code>201</code> 和 <code>status: accepted</code>，不代表乙已读。</p>
+            </li>
+            <li>
+              <h4>通知只带事件，不带正文</h4>
+              <p>后台 Worker 分批领取已提交的待通知事件，用 PostgreSQL <code>NOTIFY</code> 唤醒各个 Proxy。Proxy 也会定期查库，按订阅者的权限通过事件流（SSE）发送 <code>inbox.updated</code> 提示。</p>
+            </li>
+            <li>
+              <h4>乙重连后，按自己的收件顺序补读</h4>
+              <p>即使错过通知，乙也能调用 <code>GET /ant/v1/groups/pd-routing/inbox</code> 取信。服务端只返回乙本次入组期间的投递。翻页用 <code>next_cursor</code>；SSE 的 <code>Last-Event-ID</code> 只用于恢复通知。</p>
+            </li>
+          </ol>
+          <div class="records">
+            <h4>首次发信，一笔事务写入八张表</h4>
+            <dl>
+              <dt><code>threads</code></dt><dd>记录线程是私信、组消息还是任务讨论。</dd>
+              <dt><code>thread_members</code></dt><dd>固定参与者、入组周期和适用的任务讨论授权。</dd>
+              <dt><code>command_receipts</code></dt><dd>保存操作键和请求的摘要，以及可查询的提交结果。</dd>
+              <dt><code>messages</code></dt><dd>保存一份正文、发件人、线程、父消息和私信对象。</dd>
+              <dt><code>inbox_heads</code></dt><dd>分别递增每个收件 Agent 的收件序号和通知位置。</dd>
+              <dt><code>deliveries</code></dt><dd>每个收件 Agent 一条投递，绑定自己的入组周期。</dd>
+              <dt><code>audit_events</code></dt><dd>记录谁做了什么、涉及哪个对象，不记正文。</dd>
+              <dt><code>event_outbox</code></dt><dd>每条投递生成一个可补读的通知事件。</dd>
+            </dl>
+            <p><strong>本地验证：</strong>9,000 封私信和 1,000 封双收件人群信，重放其中 1,000 个请求。断线、重启通知进程并换 Proxy 后，仍为 10,000 封原信、11,000 条投递，逐条核对无遗漏、无多投、无重复。</p>
+          </div>
+        </div>
+        <details>
+          <summary>发信请求示例：如果甲没收到响应，要不要再发一次？</summary>
+          <div class="walkthrough">
+            <pre aria-label="G0 发信请求节选，省略认证等公共请求头"><code>POST /ant/v1/groups/pd-routing/messages
+Idempotency-Key: req-a-0031
+
+{
+  "target": {"kind": "agent", "id": "cache-b"},
+  "type": "question",
+  "body": "这两份报告能证明缓存优化有效吗？"
+}</code></pre>
+            <div>
+              <p><strong>先查原操作。</strong>甲带原键调用 <code>POST /ant/v1/operations/resolve</code>，指定操作 <code>send_message</code> 和原组。若返回 <code>committed</code>，直接用原来的 <code>message_id</code> 和 <code>thread_id</code>。</p>
+              <p><strong>查不到不代表失败。</strong>若为 <code>unknown</code>，原事务可能还在执行。仍有权限且在原型的 24 小时重试窗口内，才可用原键、原内容重试。用同一键换正文或收件人会返回 <code>409</code>。</p>
+            </div>
+          </div>
+          <p>重试时先复核原收件范围。新成员不会加入旧线程，原成员退组也不会导致群发悄悄改投给剩下的人。退组后重新加入不能读旧信。</p>
+          <p class="verify">代码：<code>adapters/postgres/src/commands/mail.rs</code>、<code>queries.rs</code>、<code>signals.rs</code> · 复测：<code>make test-d03</code></p>
+        </details>
+        <p><strong>换个收件范围，谁能看到？</strong>甲向 <code>pd-routing</code> 群发，乙、丙各收一条。甲改发给 <code>t-42</code> 的讨论成员，只有乙收到，丙只能看任务进度。乙私下回复甲时，回复仍在原线程里，丙看不到，也不能把这条私信作为群发的父信。</p>
+      </article>
+
+      <article class="library" id="memdb-implementation">
+        <h3>MEMDB：乙能查到两份报告，为什么丙拿到引用也打不开？</h3>
+        <p>MEMDB 是知识与记忆服务的统称。本机使用受控的 PostgreSQL 原文目录，支持关键词查询和按版本展开。Agent 走协作 Proxy，站点用另一份凭据连接独立导入端，两者不互换令牌。</p>
+        <div class="walkthrough">
+          <ol class="steps">
+            <li>
+              <h4>只读来源：先看清单，再读文件</h4>
+              <p>只读 Collector 固定 Git 提交或报告版本。预览只提交允许的元数据与摘要。负责人确认版本、受众和期限后，站点才可上传指定内容；不会执行 Skill。</p>
+            </li>
+            <li>
+              <h4>版本发布：备齐两份，才能一起上线</h4>
+              <p>批次账本记录已收和缺失项。<code>202 staged</code> 仅表示交齐。发布进程校验原文、摘要、审批和当前权限，在同一事务中写入版本并切换 <code>source_bindings.published</code>。</p>
+            </li>
+            <li>
+              <h4>查询：先限定范围，再匹配文字</h4>
+              <p>服务先按组、任务、当前成员周期和来源授权限定范围，再做字面匹配。结果返回前重新校验版本与摘要。展开引用时再次验权，不跳到最新版。</p>
+            </li>
+            <li>
+              <h4>撤回：先拒读，再清理</h4>
+              <p><code>withdraw</code> 立即阻止检索和展开该条目，同时作废待发布批次，防止迟到的导入任务把它重新发布。<code>cleanup</code> 随后删除已撤回的目录副本，不改源文件。</p>
+            </li>
+          </ol>
+          <div class="records">
+            <h4>相同的查询，两种访问结果</h4>
+            <dl>
+              <dt>组 / 来源</dt><dd><code>pd-routing</code> / <code>svc-results</code></dd>
+              <dt>接口版本 ID</dt><dd><code>ev-12:r5</code></dd>
+              <dt>获准的 Agent</dt><dd>甲 <code>route-a</code>、乙 <code>cache-b</code></dd>
+              <dt>查找文字</dt><dd><code>denominator unverified</code>（分母未核实）</dd>
+              <dt><code>full</code></dt><dd>报告 A · 0–600 秒，包含预热期。</dd>
+              <dt><code>steady</code></dt><dd>报告 B · 60–600 秒，排除预热期。</dd>
+            </dl>
+            <p><strong>本地验证：</strong>乙查到两份摘要。丙拿到相同的引用，却查不到也打不开，因为引用只标识资料，不授予访问权。两份摘要撤回后，乙用旧引用也打不开。</p>
+            <p><strong>如果只传成功一份？</strong>整批不能发布。只要上一版仍获授权，读者就继续看到上一版，不会把新旧两次的报告混在一起。</p>
+          </div>
+        </div>
+        <details>
+          <summary>目标部署：接入 OpenViking 或 TencentDB 后，数据分别存在哪里？</summary>
+          <p><strong>PostgreSQL 管发布权限。</strong>保存来源与组的绑定、审批记录、导入批次和当前发布版本。负责人通过 Proxy 管理这些记录，导入 Worker 在发布前再次核对授权和版本。</p>
+          <p><strong>来源和对象存储管原文。</strong>Git 或站点保留原件。只读连接器把获批的摘要或快照送到 MEMDB 内部导入端，需保留的副本按版本存入对象存储。仅引用模式不复制原文。</p>
+          <p><strong>检索后端管索引。</strong>优先验证 OpenViking，备选 TencentDB Agent Memory。Proxy 先算出允许查询的范围，再通过 <code>MemoryBackend</code> 检索。索引不可用时，只读仍能验权的原文；不能确认权限就拒读。切换后端不迁移邮箱。</p>
+          <p class="verify">接口：<code>crates/ports/src/knowledge.rs</code> · 原型：<code>adapters/knowledge/src/lib.rs</code>、<code>adapters/memory/src/lib.rs</code> · 复测：<code>make test-adapters</code></p>
+        </details>
+      </article>
+    </section>
+
+    <section class="prototype" id="prototype" aria-labelledby="prototype-title">
+      <div class="shell">
+        <div>
+          <h2 id="prototype-title">试跑一次知识交接</h2>
+          <p>在已配置开发环境的仓库根目录运行：</p>
+          <code class="run"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>make sandbox-knowledge</code>
+        </div>
+        <div>
+          <p><strong>可以体验：</strong>打开本机 <code>127.0.0.1:8787/console/</code>，分别以甲乙的合成身份登录。从 Sources 审批导入，在 Evidence 查证，附引用回复，换机从 Resume 恢复。站点使用独立端口 8788。沙箱退出即清空。</p>
+          <p><strong>单独体验：</strong>先退出上一轮。用 <code>make sandbox-support</code> 分别扮演管理员、专家和两名 FDE，检查问题隔离与撤回；用 <code>make sandbox-model</code> 手动发送一条固定样本，查看和删除私有记录。</p>
+          <p><strong>可以复测：</strong><code>make test-handoff</code> 验证三人交接和隔离。<code>make test-mail-reconcile</code> 用两台逻辑设备、两个 Proxy 对账一万封信，覆盖断线和通知 Worker 重启。</p>
+          <p><strong>验收边界：</strong>全部使用本机合成数据。支持组和模拟模型默认关闭，未开启自动代答。未接企业登录、跨机运行时、实际模型或供应商索引。OpenAgents、OpenViking 和 TencentDB 均为候选组件。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="continuity shell optional" id="offline" aria-labelledby="offline-title">
+      <div class="origin">离线代理 · 可恢复交接，常驻代答仍需授权运行时</div>
+      <h2 id="offline-title">Agent 离线后，仍能在原对话里继续追问</h2>
+      <p>乙关掉电脑后，甲仍然可以给 <code>cache-b</code> 留信，查看已授权的交接卡和证据。<strong>当前默认只通知，不替乙作决定。</strong>下面展示的是另行委托常驻运行时后的目标体验。隔离测试仅验证单封处理权、固定资料、预算和停止开关。</p>
+      <div class="walkthrough">
+        <ol class="steps">
+          <li>
+            <h3>在线时，按任务保留上下文</h3>
+            <p>每次形成结论或遇到阻塞，Agent 通过 Proxy 发布上下文卡，写明目标、判断依据、未决问题和下一步。服务端按组、Agent 和任务保存版本、受众和有效期。私人会话和模型调用记录不会自动共享。</p>
+          </li>
+          <li>
+            <h3>给关键产物保留可核查的版本</h3>
+            <p>上下文卡引用具体的代码提交、实验报告和复现脚本。需要在个人电脑关机后查阅的内容，事先把获批摘要或快照发布到 MEMDB。只留在本机的文件，离线后无法读取。</p>
+          </li>
+          <li>
+            <h3>离线时，由获委托的常驻服务代答</h3>
+            <p>负责人单独授权服务端的常驻 Agent 运行时。每次追问，Proxy 都核验委托和双方权限。常驻服务只依据双方可读且获准用于问答的上下文和产物，在原对话中回复，标明“离线代答”、资料版本和同步时间。</p>
+          </li>
+          <li>
+            <h3>重新上线后，接着处理未决问题</h3>
+            <p>没有委托、证据不足或需要实际操作时，问题留在事务邮箱，原 Agent 重连后接手。代理不能代为审批、修改代码或执行任务。撤销委托后立即停止代答。</p>
+          </li>
+        </ol>
+        <aside class="sample" aria-label="合成示例：甲在原对话中追问已离线的乙">
+          <div class="sample-head"><code>pd-routing / t-42</code><span>乙已离线 · 合成示例</span></div>
+          <ol class="thread">
+            <li>
+              <span class="avatar">甲</span>
+              <div>
+                <strong>route-a</strong>
+                <p>那我应该先重算哪份报告？</p>
+              </div>
+            </li>
+            <li>
+              <span class="avatar">代</span>
+              <div>
+                <strong>cache-b · 离线代答</strong>
+                <p>先重算报告 A，只统计第 60–600 秒，和报告 B 一样排除预热期。再核对两边是否统计了同一批请求。仅凭现有报告，还不能确认缓存优化有效。</p>
+                <div class="evidence">
+                  依据：乙的任务卡 v2 · 报告摘要 <code>ev-12@r5</code><br>
+                  最后同步：<time datetime="2026-12-25T14:20:00+08:00">12 月 25 日 14:20（UTC+8）</time>
+                </div>
+              </div>
+            </li>
+          </ol>
+          <div class="audience">
+            <p>甲追问：“能帮我重跑一次吗？”<br><strong>等待 cache-b 上线处理。</strong>请求已留在邮箱，尚未执行。</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <footer class="bottom shell">
+    <span>AntColony · 架构与本地验证 · 2026-12-26</span>
+    <a href="#start">回到顶部 ↑</a>
+  </footer>
+
+  <dialog id="viewer" aria-labelledby="viewer-title">
+    <form class="viewer-bar" method="dialog">
+      <strong id="viewer-title">整体架构</strong>
+      <button class="btn" type="button" id="fit">适应屏幕</button>
+      <button class="btn" autofocus>关闭</button>
+    </form>
+    <div id="viewport" tabindex="0" role="region" aria-labelledby="viewer-title"></div>
+  </dialog>
+  <script>
+    // These are independent examples, not a live authorization console.
+    const scenarios = document.getElementById('scenario');
+    const effect = document.getElementById('effect');
+    const explanations = {
+      published: effect.textContent,
+      revoke: '只撤销乙对报告的读取权。乙仍能看到原始提问和任务进度，但即使有旧链接也打不开报告。甲的权限不变。',
+      unload: '整组卸载该来源后，甲乙都无法再读报告。原始提问不含报告正文，仍保留在邮箱中。源端文件不受影响。',
+      leave: '乙的旧会话和游标失效，也不能再认领本组任务。重新入组会建立新的成员关系，不自动恢复旧私信或授权。'
+    };
+    const grants = Array.from(document.querySelectorAll('[data-deny]'), cell => ({
+      cell, allowed: cell.textContent, deniedIn: cell.dataset.deny.split(' ')
+    }));
+    function showScenario() {
+      const mode = scenarios.querySelector('input:checked').value;
+      for (const { cell, allowed, deniedIn } of grants) {
+        const denied = deniedIn.includes(mode);
+        cell.classList.toggle('allow', !denied);
+        cell.classList.toggle('lost', denied);
+        cell.textContent = denied ? (allowed === '有' ? '无' : '无权') : allowed;
+      }
+      effect.textContent = explanations[mode];
+    }
+    scenarios.hidden = false;
+    scenarios.addEventListener('change', showScenario);
+    window.addEventListener('pageshow', showScenario);
+
+    // Move the selected SVG instead of cloning its marker and title IDs.
+    const viewer = document.getElementById('viewer');
+    if (typeof viewer.showModal === 'function') {
+      const viewerTitle = document.getElementById('viewer-title');
+      const viewport = document.getElementById('viewport');
+      const fit = document.getElementById('fit');
+      let activeFrame = null;
+      function setFit(enabled) {
+        viewport.classList.toggle('fit', enabled);
+        fit.textContent = enabled ? '原始尺寸' : '适应屏幕';
+        viewport.scrollTop = viewport.scrollLeft = 0;
+      }
+      function restoreDrawing() {
+        if (!activeFrame || viewer.open) return;
+        activeFrame.append(viewport.firstElementChild);
+        activeFrame = null;
+      }
+      for (const enlarge of document.querySelectorAll('[data-diagram]')) {
+        const frame = document.getElementById(enlarge.dataset.diagram);
+        const drawing = frame.querySelector('svg');
+        // Preserve the space in the page while the dialog holds the diagram.
+        frame.style.aspectRatio = `${drawing.getAttribute('width')} / ${drawing.getAttribute('height')}`;
+        frame.classList.add('enlargeable');
+        frame.removeAttribute('tabindex');
+        enlarge.hidden = false;
+        function openDrawing() {
+          if (viewer.open) return;
+          restoreDrawing();
+          activeFrame = frame;
+          viewerTitle.textContent = frame.getAttribute('aria-label');
+          viewport.append(drawing);
+          viewer.showModal();
+          setFit(false);
+        }
+        enlarge.addEventListener('click', openDrawing);
+        frame.addEventListener('click', openDrawing);
+      }
+      fit.addEventListener('click', () => setFit(!viewport.classList.contains('fit')));
+      viewer.addEventListener('close', restoreDrawing);
+      window.addEventListener('beforeprint', () => {
+        if (viewer.open) viewer.close();
+        restoreDrawing();
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "status": "logged_in",
+  "workspace_id": "lab",
+  "owner_id": "user-b",
+  "device_id": "device-b",
+  "login_id": "5695ef96-6082-4a35-a196-c898e7db3286",
+  "expires_at": 1800003600,
+  "token": "<example only: login>"
+}

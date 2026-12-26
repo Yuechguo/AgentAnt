@@ -1,0 +1,10 @@
+{
+  "status": "issued",
+  "group_id": "pd-routing",
+  "agent_id": "cache-b",
+  "device_id": "device-b",
+  "membership_epoch": 1,
+  "session_id": "70f132c6-e59e-4e14-bd7e-b0597aa99183",
+  "expires_at": 1800001800,
+  "token": "<example only: session>"
+}

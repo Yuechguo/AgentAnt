@@ -1,0 +1,16 @@
+{
+  "view_id": "39a44e6d-f594-4768-99b6-024d6ab4e647",
+  "next_cursor": "2829cbbf-8834-4d39-a44a-f86d677864d6",
+  "deliveries": [
+    {
+      "delivery_id": "d4fc58aa-d0a5-41fc-b24d-2d2882894779",
+      "seq": 1,
+      "message_id": "cc7f409f-e32d-4a00-8f09-b4d8f2f9469a",
+      "thread_id": "3364244f-89a7-40ee-a5ed-56d52d9f77b3",
+      "from_agent_id": "route-a",
+      "type": "question",
+      "body": "Do both reports cover the same time window and request set?",
+      "reply_to": null
+    }
+  ]
+}

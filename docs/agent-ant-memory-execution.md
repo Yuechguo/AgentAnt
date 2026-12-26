@@ -1,12 +1,12 @@
 # agent-ant 团队记忆与多 Agent 协作服务：开发执行计划
 
-> 待立项 · 2026-12-24 · [设计文档](./agent-ant-memory-design.md) · [架构图](./agent-ant-architecture.svg) · [验收定义 T01–T27](./agent-ant-memory-design.md#checks)
+> 阶段 1B–3 · 本机隔离实现和验证 · G0 尚未放行 · 2026-12-26 · [设计文档](./agent-ant-memory-design.md) · [架构图](./agent-ant-architecture.svg) · [验收定义 T01–T27](./agent-ant-memory-design.md#checks)
 >
-> 这是待执行的工程计划。下列人力、工期和门槛是估算，目录、命令和接口是计划交付物，不表示已有代码、完成部署或通过测试。接口与权限以设计稿为准；任务顺序和责任分工以本文为准。
+> [本地运行与复测](./development.md) · [逐项实现、复测证据与缺口](./ready/implementation.md) · [G0](./ready/README.md) · [1A](./ready/phase-1a.md) · [D03](./ready/phase-1b-d03.md)。下列人力与工期是估算，勾选代表独立复核验收，不代表代码是否存在。真实身份、业务样本、两个外部运行时、正式试点和实际迁移不能由本机验证代签。
 
 **首版交付目标**：甲乙各自的 Agent 在不同机器上发信、离线补收、查 Git 方法和服务机摘要、带版本引用回信。甲在全新设备登录后找回待办和交接卡，丙看不到同组私信。先验证网页和 CLI 互通，再用两种真实 Agent 运行时验证。全程无需共享盘、人工抄 ID 或启用平台模型代理。
 
-**技术基线**：Rust 为主语言，核心代码采用 Cargo Workspace；React + TypeScript 用于 Web 控制台，Python 仅按需用于独立 AI 组件。选型理由见[设计稿 §2.4](./agent-ant-memory-design.md#tech-stack)。
+**技术基线**：Rust 为主语言，核心代码采用 Cargo Workspace；React + TypeScript 用于 Web 控制台，Python 用于测试、故障演练和离线证据核对，不在服务请求链路内。选型理由见[设计稿 §2.4](./agent-ant-memory-design.md#tech-stack)。
 
 执行入口：[第一天](#start) · [准备清单](#ready) · [组件复用验证](#reuse) · [代码组织与分工](#build) · [分阶段工单](#mvp) · [联调与验收](#acceptance) · [FDE 及扩展](#extensions) · [模型代理](#models) · [上线与回退](#release)
 
@@ -45,7 +45,7 @@
 <a id="ready"></a>
 ## 2. 前期准备与准入条件（W1）
 
-以下每项都需要负责人交付证据，不能只记录“已申请”。建议将不含凭据的清单、决策和样本说明分别放入将来代码仓库的 `docs/ready/`、`docs/decisions/`、`tests/fixtures/`。
+以下每项都需要负责人交付证据，不能只记录“已申请”。不含凭据的清单、决策和样本说明分别放入本仓库的 `docs/ready/`、`docs/decisions/`、`tests/fixtures/`。
 
 ### 2.1 组织、权限与版本
 
@@ -104,12 +104,12 @@ MCP Agent Mail 借鉴收发语义，Paperclip 借鉴任务与审批，MemOS 借�
 <a id="build"></a>
 ## 4. 代码组织与自研组件
 
-### 4.1 `agent-mem-hub` 单仓库与 Cargo Workspace
+### 4.1 `AntColony` 单仓库与 Cargo Workspace
 
 根目录 `Cargo.toml` 用 `[workspace]` 显式列出 Rust 应用、业务库和适配器。统一管理公共依赖，提交 `Cargo.lock` 和 `rust-toolchain.toml`。`apps/console` 使用独立的 `package.json` 和 `pnpm-lock.yaml`，不加入 Cargo Workspace。以下是目标布局，按工单逐步创建，首版不为可选功能建立空服务。
 
 ```text
-agent-mem-hub/
+AntColony/
   apps/          proxy、worker、collector、ant；后续增加 mcp-server（Rust 二进制）
   apps/console/  React + TypeScript 控制台，独立构建
   crates/        业务领域库、application 用例层和独立 client 库
@@ -121,6 +121,8 @@ agent-mem-hub/
   ops/           监控、告警、备份与恢复
   docs/          决策记录、设计和运行手册
 ```
+
+以上是目标拆分。**当前实现**为 [12 个 Cargo 包](../Cargo.toml)：`apps/{proxy,worker,collector,ant}`、`crates/{application,client,mail,ports,tasks}`、`adapters/{postgres,knowledge,memory}`。`apps/ant` 的 `antcolony` 同时提供 CLI、只读 MCP 和门铃。协作与站点导入复用 `ant-proxy` 的构建，分进程、分监听端口、分数据库角色；`ant-worker` 只发提示。`adapters/postgres/src/` 负责事务、权限投影和交接快照；任务、卡片、知识、私有库、FDE、配额和模型记录按模块隔离。下列负责人的目标模块名不表示同名独立包、服务或生产镜像已存在。
 
 **模块与负责人：**
 
@@ -148,7 +150,7 @@ agent-mem-hub/
 3. **任务与卡片**：确认绑定 `topic_id + plan_rev + digest`，提交与交还检查 `item_version + assignment_epoch`。异常交接经暂停、核对和独立复核，不能直接改负责人。卡片修订使用 `If-Match`。冲突不覆盖。
 4. **来源与导入**：Proxy 受理登记、预览、批准、同步和取消。Collector 先用 `/ingest/v1/previews/claim` 领取预览任务并回传经选择的元数据；获批后才走 `/ingest/v1/runs/claim`。续期、查缺批次、上传、完成和报错遵循[导入状态机](./agent-ant-memory-design.md#ingest-jobs)。`202` 不代表已可检索。
 5. **知识查询**：`POST /ant/v1/groups/{g}/knowledge/search` 先求允许范围。返回片段、`asset_id + version`、适用条件与引用。展开原文时重验权限。空授权不调用上游全局搜索。
-6. **选配入口**：FDE 问答沿用同组消息接口；模型另走 `POST /model/v1/chat/completions`。两者都不改变上述接口的成功条件。
+6. **选配入口**：FDE 使用独立支持组 `/groups/{g}/experts` 下的问答接口，禁止普通收发和内部查询；模型另走 `POST /model/v1/chat/completions`。两者默认关闭，不改变上述接口的成功条件。
 
 <a id="mvp"></a>
 ## 5. 首版分阶段开发与放行（W1–W13）
@@ -159,6 +161,8 @@ agent-mem-hub/
 ### 5.1 阶段 0：验证与契约（W1–W3，25 主责人日）
 
 目标：先证明关键承诺可以兑现。W1 开始 PRE01–PRE08，W1–W2 做 R01–R06；不把上游产品安装成功当作业务验证成功。
+
+`make sandbox` 启动合成协作服务；`make sandbox-knowledge` 另起独立站点入口和发布循环。CLI 名为 `antcolony`，避免与同名系统工具冲突。线上协议形态已在本机回环实测，真实 SSO、资料授权及跨故障域主备证据未齐，**G0 未放行**。见[G0 原始记录](./ready/README.md)与[当前实现差异](./ready/implementation.md)。
 
 **W2 · 建骨架和判定工具**
 
@@ -177,6 +181,8 @@ agent-mem-hub/
 <a id="phase-1a"></a>
 ### 5.2 阶段 1A：身份与基础服务（W4–W5，23 主责人日）
 
+**本地验证入口**：`make test-1a`。使用一次性 PostgreSQL、合成登录证明和受限来源夹具。可在 `make sandbox` 中按[双人 CLI 示例](./decisions/cli-identity.md)自行建组、邀请、绑定、收发和撤销。详见[1A 记录](./ready/phase-1a.md)。这里的实现不解除 G0 的身份、资料授权和跨故障域限制，不接入业务正文。
+
 **W4 · 身份、后台任务、通知分别开发**
 
 - [ ] **D02 登录、入组与会话**（P，4 人日，依赖 G0）。实现登记、建组、本人邀请列表与接受、Agent 选择、会话签发和撤销。建组不自动加入其他 Agent。用 `notes-a` 和跨组会话验证拒绝。对应 T01。
@@ -192,6 +198,8 @@ agent-mem-hub/
 
 <a id="phase-1b"></a>
 ### 5.3 阶段 1B：跨机收发与受控知识接入（W6–W8，44 主责人日）
+
+**1B 本地验证入口**：`make test-d03` 检查三类收发和回退保护，`make test-delivery` 另做万封对账和[逐封回执](./decisions/receipts.md)。`make test-knowledge` 验证[预览、批准、独立导入和撤回](./decisions/knowledge.md)，不在 Agent 公共入口开放上传。`make test-event-recovery` 覆盖多视图补读、配额与背压。跨机验收仍在 G1。
 
 **W6 · 邮箱和来源按统一授权写入**
 
@@ -268,11 +276,11 @@ agent-mem-hub/
 2. 甲建组，乙丙接受邀请，各自选定 Agent。甲创建 `t-42`；甲乙在任务线程握手、各完成一轮无新增异议的讨论，确认 `plan-4`。创建工作项，并发认领，核对一个成功、另一个冲突。
 3. K 以获批清单导入 Git 样本和服务机摘要，等到 `published`。甲把 `ctx-a7@3` 仅授予乙，在无历史私信的情况下发送问题并记录 `message_id`。用原幂等键重试，核对返回的 ID 相同，再退出。
 4. 乙断开通知连接后重新拉取，依次确认接收和已读。检索方法卡，打开正确 Git 提交和 `ev-12@r5`。回复须说明窗口不同、分母未核验，附受控引用；另行确认原信处理完成，并发布一张任务交接卡。
-5. 甲在没有旧配置的新设备上登录，用 `ant init` 选择已有 `route-a`，通过 `ant status` 和 `ant resume` 发现任务。核对 `bootstrap` 的计划、负责人、待办、未读数和下一步，再打开回复。检查没有新建同名 Agent，也没有重复执行任务。
+5. 甲在没有旧配置的新设备上登录，用 `antcolony init` 选择已有 `route-a`，通过 `antcolony status` 和 `antcolony resume` 发现任务。核对 `bootstrap` 的计划、负责人、待办、未读数和下一步，再打开回复。检查没有新建同名 Agent，也没有重复执行任务。实际合成版本 ID 为 `ev-12:r5`，`ev-12@r5` 是文档展示名。
 6. 丙能看任务状态，但从消息 ID、受限卡片、搜索和通知均取不到私有标记。甲切到 `isolated-lab`，同样不能带出 `pd-routing` 历史。
 7. 撤销乙对样本的读取权，重复打开旧引用；再退组重加，验证旧游标不能找回旧投递。分别记录来源变化、平台提交、首次拒读和后台清理完成时间。
 
-**D36，真实运行时**：在另一个无历史线程的组重复上述业务路径。甲乙使用 PRE04 指定的两种运行时和已批准的原有模型连接，Agent 通过 `ant ... --json --non-interactive` 自行发现收件人、任务、信件和引用。中途关闭一端，在干净环境恢复；不要求关闭的 IDE 自动应答。人可以下达业务目标、选择身份、审批和独立复核，不能代跑命令、粘贴对象 ID、复制配置或传递正文。记录脱敏调用结果和人工介入原因。缺少任一运行时只记“未验证”，D21 不能代签 T27。
+**D36，真实运行时**：在另一个无历史线程的组重复上述业务路径。甲乙使用 PRE04 指定的两种运行时和已批准的原有模型连接，Agent 通过 `antcolony --json --non-interactive ...` 自行发现收件人、任务、信件和引用。中途关闭一端，在干净环境恢复；不要求关闭的 IDE 自动应答。人可以下达业务目标、选择身份、审批和独立复核，不能代跑命令、粘贴对象 ID、复制配置或传递正文。记录脱敏调用结果和人工介入原因。缺少任一运行时只记“未验证”，D21 不能代签 T27。
 
 ### 6.2 可重复的验证方法
 
@@ -287,33 +295,48 @@ agent-mem-hub/
 - **主备切换 T26**：D35 验证最小写入，D23 在候选构建复测。独立客户端记录期望和已获成功回执，切换后逐项对账。单节点失效目标 RPO = 0、RTO ≤ 5 分钟，计时到读写和对账通过。整站备份恢复按 PRE07 另测，不以主备切换替代。
 - **易用性 T23/T27**：除 §6.1 外，增加多个可选 Agent、多个任务、身份过期和订阅期间计划更新。检查退出码、下一步提示和 JSON 输出，未选定身份时不产生写入。
 
-D01 建立基础 CI，后续工单逐项增加测试入口。**以下命令针对拟建的代码仓库，不在当前文档目录执行**。常规合入检查与隔离演练分开。故障切换、长时间负载和真实客户端联调必须显式选择获批环境；没有配置时不得静默跳过并报告通过。控制台在 `apps/console` 单独锁定依赖、检查类型并构建。
+D01 的[基础 CI](../.github/workflows/ci.yml)调用 `make check test-package-lab`，复用同一轮构建，并在新目录启动解包后的四个场景。在仓库根目录执行，前置工具见[开发手册](./development.md)。常规合入检查与独立演练分开。没有配置时不得静默跳过并报告通过。以下命令只验证本机可复现的部分，覆盖范围以[执行记录](./ready/implementation.md)为准。
 
 ```bash
+make check                            # 常规检查，不含万封对账或主备切换
+# 分步复测
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build --workspace --release --locked
-pnpm --dir apps/console install --frozen-lockfile
-pnpm --dir apps/console run typecheck
-pnpm --dir apps/console run build
-
+cargo build --workspace --release --locked --bins --example lab_migrate
+make console-test console-build       # 冻结 pnpm 锁、类型、组件测试、打包
 make verify-contracts                 # 依赖方向、OpenAPI、事件和双端样例
 make test-adapters                    # T22，按启用实现逐一验证
-make test-integration                 # 真实 PostgreSQL，含 T18、T19
+make test-fixtures                    # D06，含故意错投、漏投、禁见标记
+make test-integration                 # 两个 Proxy、真实 PostgreSQL、CLI 与控制台传输层
+make test-1a                          # D02、D05、D07、D29、D30，以及相关契约与 Rust 测试
+make test-d03                         # D03 邮箱、兼容性、角色和回滚
+make test-model-off                   # 关闭的入口、错误与写入检查，不调用模型
+
+# 独立复测
+make test-mail-reconcile LAB_RELEASE=1 # 同版 release 服务，T03 万封、重放、重启补读和对账
+make test-model-compare MODEL_SAMPLES=100  # 模拟上游，四组对照，不调用真实模型
+```
+
+以下均为实际入口。先阅读[可靠性手册](../ops/reliability.md)，明确选择临时本机环境后再运行故障演练。负载与故障演练默认使用缩小规模；`LAB_RELEASE=1` 可短测与体验包相同的服务构建，`FULL=1` 使用 release 和完整本机负载（T24 两小时）。逐条串行执行，不能以短测代替长稳或真实运行时。
+
+```bash
 make test-handoff                     # D21，含 T09、T23
-make test-delivery                    # T03，含重复提交和断线
+make test-delivery                    # D11，复用万封对账，另验逐封回执、设备视图与退组
 make test-knowledge                   # T06、T07、T12、T20
 make test-event-recovery              # T21，双实例与多视图
-make test-compat                      # T25，版本共存与迁移回退
-make test-model-off                   # T14 关闭状态，不访问真实模型
+make test-compat                      # T25，能力协商、版本样例和迁移回退
+make test-compat-binaries             # 另需本机保留的 D03 旧程序；没有旧 Collector
+make test-extensions                  # E01–E08、M01–M05 的本地子集
+make test-rollout                     # 证据、价值比较、模拟切换和回退保护
+make test-package-lab                 # 生成 Linux 体验包，另解四场景实测，篡改拒启
 
-# 需要单独审批和隔离环境的验收入口
-make test-notification-latency        # T04，与故障注入分开
-make test-mixed-load                  # T24，混合负载与长稳
-make test-restore                     # T10，隔离备份恢复
-make test-db-failover                 # T26，单节点失效
-make test-agent-clients               # D36 / T27，需两种真实运行时与 Owner 参与
+# 每次创建独立 PGDATA；不接受外部服务或共享库
+make test-notification-latency LOCAL_DISPOSABLE=1
+make test-mixed-load LOCAL_DISPOSABLE=1       # 真实 Collector，合成 Git
+make test-restore LOCAL_DISPOSABLE=1          # 物理备份、WAL 和独立撤销记录
+make test-db-failover LOCAL_DISPOSABLE=1      # D35 最小写入 + D23 业务切主
+make test-agent-clients                       # D36 证据检查；缺证据报错，不执行真实试点
 ```
 
 ### 6.3 哪些结果可以签字
@@ -328,7 +351,11 @@ make test-agent-clients               # D36 / T27，需两种真实运行时与 
 
 G3 后按业务优先级分批批准。以下工时不计入首版 13 周；复用同一负责人时顺序排期。每批先在单组启用、复验涉及的契约和权限，再决定是否扩大。失败只关闭本批入口，保持原邮箱和已批准来源可用。
 
+本地复测：[独立支持组](./decisions/experts.md)、[私有库与 Skill](./decisions/library.md)、[Git 增量提案](./decisions/collector.md)、[CLI、MCP 和门铃](./decisions/cli.md)、[字段跟随](./decisions/contexts.md)、[会诊和交接](./decisions/tasks.md)、[受限处理权及固定证据](./decisions/receipts.md)。运行时隔离未经独立证明时只记录普通评议。
+
 ### 7.1 阶段 2A：先打通一条 FDE 问答
+
+`make sandbox-support` 启动一次性支持组。真实 Collector 只取临时 Git 的独立案例，另发合成对外版。按[问答演示](./decisions/experts.md)由管理员和专家分别授权，验证提问人隔离及内部撤回。未配置真实 Triage 或专家白名单。
 
 - [ ] **E01 Triage 双版本**（K，4–6 人日，依赖 G3、PRE09）。复用 Git 或站点读取能力，开发案例字段校验、独立脱敏版 `triage-fde`、原始依赖与停用机制。内部案例更正后，未复核的对外版本暂停使用。验收 T06、T12、T13。
 - [ ] **E02 专家目录与限定问答**（P，4–6 人日，依赖 G3、PRE09）。建立 `fde-support`；实现专家 Owner 开放、管理员上限、提问人、额度、到期和撤销。拒绝跨组引用、群发和代执行。验收 T01、T13。
@@ -350,6 +377,8 @@ G3 后按业务优先级分批批准。以下工时不计入首版 13 周；复�
 
 G3 后可独立立项。复用 P/U 时与 §7 错开，另有负责人时才并行。先用不含真实数据的模拟服务验证协议和关闭开关，再逐条申请实测。任何后端在审批或接口资料不全时保持禁用。
 
+`make sandbox-model` 启动[回环路由和私有记录](./decisions/models.md)。只允许 `openai-mock` 测试协议，Owner 显式授权后可手动发送固定合成样例、查看脱敏片段及删除。三个实际供应商没有启用；控制台出现记录设置不代表路由获批。
+
 - [ ] **M01 路由契约和策略**（P，3–4 人日，依赖 G3、PRE10 中至少一份完整接入单、R08 的模型部分）。用 `contracts/model.openapi.yaml` 定义平台模型入口，补充流式事件样例。登记别名到受控端点、凭据引用、数据范围、协议能力、限额和超时。Owner 只能在当前组允许范围内启用本人的 Agent 和会话。未授权请求不能到达后端。验收 T14。
 - [ ] **M02 转发和通用异常处理**（P，4–6 人日，依赖 M01）。用 Tokio + Reqwest 实现流式转发，必要时用 Hyper 控制底层连接。独立限制并发、连接和缓冲区，验证慢读、取消、超时、限流和预算结算。未知用量不计作零；上游可能已接受而结果不明时不重发，不跨供应商重试。验收 T14 的公共部分。
 - [ ] **M03 后端适配**（P，每条路由预留 2–5 人日，依赖 M02 及各自 PRE10，协议差异大时重估）。各自实现 `ModelProvider`，分别保存模拟与真实获准环境结果。每条路由通过真实 T14、适用的 T22 和带流式负载的 T24 后才可开放，不得用一家结果代表另外两家。
@@ -368,7 +397,11 @@ G3 后可独立立项。复用 P/U 时与 §7 错开，另有负责人时才并�
 
 ### 9.1 首版发布清单
 
-- [ ] 从同一提交分别构建 Rust release 二进制和 React 静态资源。按目标平台分发 `ant` 与 Collector；Proxy 和 Worker 镜像、控制台静态包分别记录版本、校验值和兼容的 API 版本。试点终端无需安装 Rust 或 Node.js 工具链。
+[离线核对工具](../ops/rollout/README.md)支持候选清单、证据链、D24–D26/D36 缺项、L01 配对比较和 L02–L04 切换演练。它不连接生产系统，`review` 不签发放行许可。
+
+本地交付使用 `make package-lab`，输出 `artifacts/` 下的 Linux 同架构归档与 SHA-256。解包后按[体验包手册](../deploy/lab.md)运行，无需 Rust 或 Node.js。打包程序只收指定 release 程序、工作台、夹具和启动器；同一输入可重复打包。它没有生产配置、用户数据或签名，也不满足以下正式 OCI 和跨平台分发要求。
+
+- [ ] 从同一提交分别构建 Rust release 二进制和 React 静态资源。按目标平台分发 `antcolony` 与 `ant-collector`；Proxy 和 Worker 镜像、控制台静态包分别记录版本、校验值和兼容的 API 版本。试点终端无需安装 Rust 或 Node.js 工具链。
 - [ ] V 记录构建和配置版本、资源预算、执行与复核人、值守联系人、回退版本和恢复点。P 验证同步持久化和单一写主，先扩表再回填和切流。旧实例全部退出且回退窗口结束后，才允许另一次变更删除旧结构。
 - [ ] 先部署基础依赖、权限与 API，再启动通知 Worker、MEMDB 导入角色、连接器和客户端。首次部署不启用历史导入、自动应答、模型转发或记录。
 - [ ] 只开一个白名单组。先用合成数据验证登录、首封私信、查证、撤权、退出和关停；满足 §6.3 后才允许该组使用获准资料。导入失败不影响已可用邮箱。
@@ -391,6 +424,8 @@ G3 后可独立立项。复用 P/U 时与 §7 错开，另有负责人时才并�
 
 ## 10. 可复制到工单的记录格式
 
+以下用 [D03 本机隔离验证](./ready/phase-1b-d03.md) 示例说明。`implemented_locally` 表示已有可复测实现，尚未独立验收；新工单从 `planned` 和空证据列表开始。
+
 ```yaml
 id: D03
 title: 事务邮箱写入
@@ -404,9 +439,9 @@ estimate_person_days: 4
 deliverables: [mail_migration, send_api, command_receipt, event_outbox, transaction_tests]
 acceptance: [T03, T11, T18, T19]
 negative_cases: [same_key_different_body, invalid_recipient, aborted_transaction, lost_response]
-rollback: disable_writes_and_restore_compatible_api
-status: planned
-evidence: []
+rollback: 冻结写入，仅恢复可执行同等授权规则的版本
+status: implemented_locally
+evidence: [docs/ready/phase-1b-d03.md]
 ```
 
 开工时填实名、复核人、预计完成日和依赖证据；阻塞时记录所缺输入与下一步。完成时附代码变更、测试运行编号、实际结果、遗留风险和回退办法。主责人提交，复核人确认；验收未执行不得勾选完成。

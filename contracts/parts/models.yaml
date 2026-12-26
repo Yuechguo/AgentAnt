@@ -1,0 +1,179 @@
+paths:
+  /ant/v1/groups/{g}/models:
+    get:
+      operationId: model_settings
+      description: Effective settings of the current Agent session. Also requires X-Owner-Authorization (Bearer login).
+      parameters: [{$ref: '#/components/parameters/Group'}]
+      responses:
+        '200':
+          description: No endpoint, credential, prompt or other session is discoverable here.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModelSettings'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: set_model_settings
+      description: |
+        Requires X-Owner-Authorization (Bearer login). Replace only this session's grants.
+        Copy version from GET. To disable send model null, capture off and empty grants.
+        To keep forwarding without recording use openai-mock, capture off and only model.route.
+        Re-read current state after a write; a replay returns the original version.
+      parameters: [{$ref: '#/components/parameters/Group'}, {$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModelSelection'}
+      responses:
+        '200':
+          description: Configuration receipt, never a completion
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, version]
+                properties:
+                  status: {const: configured}
+                  version: {type: integer, minimum: 1}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/models/traces:
+    get:
+      operationId: model_traces
+      description: Metadata only, in this session only. Also requires X-Owner-Authorization (Bearer login).
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Newest first, next_cursor is the trace ID for the next after parameter.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [traces, next_cursor]
+                properties:
+                  traces:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/ModelTrace'}
+                  next_cursor: {type: [string, 'null'], format: uuid}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/models/traces/{id}:
+    get:
+      operationId: model_trace
+      description: Also requires X-Owner-Authorization (Bearer login). Stale or unauthorized fragments return null.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Only the explicitly allowed redacted label and still-readable version can be exposed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [trace, context]
+                properties:
+                  trace: {$ref: '#/components/schemas/ModelTrace'}
+                  context:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        additionalProperties: false
+                        required: [excerpt, asset]
+                        properties:
+                          excerpt: {enum: ['window_ms=[redacted]', 'build=[redacted]', 'sample=[redacted]']}
+                          asset:
+                            oneOf:
+                              - {type: 'null'}
+                              - {$ref: '#/components/schemas/AssetRef'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: delete_model_trace
+      description: Also requires X-Owner-Authorization (Bearer login). Delete metadata and its private fragment together.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: Deletion receipt
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, trace_id]
+                properties:
+                  status: {const: deleted}
+                  trace_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  schemas:
+    ModelCapture: {enum: ['off', trace, trace_context]}
+    ModelSelection:
+      type: object
+      required: [version, model, grants, capture]
+      properties:
+        version: {type: integer, minimum: 0}
+        model: {enum: [null, openai-mock]}
+        grants:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: {enum: [model.route, model.trace, model.context]}
+        capture: {$ref: '#/components/schemas/ModelCapture'}
+      description: |
+        model.route is required to forward. Recording trace additionally needs model.trace;
+        trace_context additionally needs both model.trace and model.context.
+      additionalProperties: false
+    ModelSettings:
+      type: object
+      additionalProperties: false
+      required: [session_id, available, version, model, grants, capture, capture_max, retention_seconds, providers]
+      properties:
+        session_id: {$ref: '#/components/schemas/UUID'}
+        available: {type: boolean, description: Server has enabled the fixed mock and policy allows this session.}
+        version: {type: integer, minimum: 0}
+        model: {enum: [null, openai-mock]}
+        grants:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: {enum: [model.route, model.trace, model.context]}
+        capture: {$ref: '#/components/schemas/ModelCapture'}
+        capture_max: {$ref: '#/components/schemas/ModelCapture'}
+        retention_seconds: {type: integer, minimum: 0, maximum: 86400}
+        providers:
+          type: object
+          additionalProperties: false
+          required: [openai, a, token-factory]
+          properties:
+            openai: {const: disabled}
+            a: {enum: [disabled_missing, disabled_invalid, disabled_unverified]}
+            token-factory: {enum: [disabled_missing, disabled_invalid, disabled_unverified]}
+    ModelTrace:
+      type: object
+      additionalProperties: false
+      required: [trace_id, model, started_at, elapsed_ms, expires_at, capture, status, usage]
+      properties:
+        trace_id: {$ref: '#/components/schemas/UUID'}
+        model: {const: openai-mock}
+        started_at: {type: integer, minimum: 0}
+        elapsed_ms: {type: integer, minimum: 0}
+        expires_at: {type: integer, minimum: 0}
+        capture: {enum: [trace, trace_context]}
+        status: {enum: [completed, cancelled, failed, limited, timeout, interrupted]}
+        usage:
+          oneOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [prompt_tokens, completion_tokens, total_tokens]
+              properties:
+                prompt_tokens: {type: integer, minimum: 0}
+                completion_tokens: {type: integer, minimum: 0}
+                total_tokens: {type: integer, minimum: 0}

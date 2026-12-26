@@ -1,0 +1,422 @@
+paths:
+  /ant/v1/groups/{g}/contexts:
+    post:
+      operationId: publish_context
+      description: Create a private card, or replace its content with a new immutable revision. Audience grants apply to this version only.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - name: If-Match
+          in: header
+          description: Required when context_id is given. Omit on creation.
+          schema: {$ref: '#/components/schemas/ContextMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContextPublish'}
+      responses:
+        '200':
+          description: Committed version and newly issued snapshot grant IDs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContextPublished'}
+        '412': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+    get:
+      operationId: list_contexts
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {in: query, name: task_id, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {in: query, name: after, schema: {$ref: '#/components/schemas/Identifier'}}
+      responses:
+        '200':
+          description: Latest visible revision per card, possibly field-limited.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [contexts, next_cursor]
+                properties:
+                  contexts: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ContextCard'}}
+                  next_cursor: {$ref: '#/components/schemas/ContextOptionalId'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/contexts/{id}:
+    get:
+      operationId: get_context
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {in: query, name: version, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: Reauthorized exact version, using only one grant.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContextCard'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: revoke_context
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {in: header, name: If-Match, required: true, schema: {$ref: '#/components/schemas/ContextMatch'}}
+      responses:
+        '200':
+          description: The author withdrew all revisions and dependent grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, context_id, version]
+                properties:
+                  status: {const: revoked}
+                  context_id: {$ref: '#/components/schemas/Identifier'}
+                  version: {type: integer, minimum: 1}
+        '412': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/contexts/{id}/changes:
+    get:
+      operationId: context_changes
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {in: query, name: after, required: true, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Net updates to followed fields. A reset replaces the previous projection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContextDelta'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/context-requests:
+    post:
+      operationId: request_context
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContextRequest'}
+      responses:
+        '200':
+          description: Request sent, no access created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, request_id]
+                properties:
+                  status: {const: requested}
+                  request_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+    get:
+      operationId: list_context_requests
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {in: query, name: task_id, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {in: query, name: after, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Pending requests involving this agent. A requested context ID is unverified.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests, next_cursor]
+                properties:
+                  requests: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ContextPending'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/context-requests/{id}:
+    delete:
+      operationId: cancel_context_request
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Pending request withdrawn or declined.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, request_id]
+                properties:
+                  status: {const: cancelled}
+                  request_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/grants:
+    post:
+      operationId: grant_context
+      description: Author approves read access only. A follow requires a matching request and the current head version.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContextGrant'}
+      responses:
+        '200':
+          description: Issued grant and starting version.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, grant_id, context_id, version]
+                properties:
+                  status: {const: granted}
+                  grant_id: {$ref: '#/components/schemas/UUID'}
+                  context_id: {$ref: '#/components/schemas/Identifier'}
+                  version: {type: integer, minimum: 1}
+        default: {$ref: '#/components/responses/Error'}
+    get:
+      operationId: list_context_grants
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {in: query, name: task_id, required: true, schema: {$ref: '#/components/schemas/Identifier'}}
+        - {in: query, name: after, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Currently effective grants issued or received by this agent.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [grants, next_cursor]
+                properties:
+                  grants: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ContextActiveGrant'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/grants/{id}:
+    delete:
+      operationId: revoke_context_grant
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Either party ended a specific grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, grant_id]
+                properties:
+                  status: {const: revoked}
+                  grant_id: {$ref: '#/components/schemas/UUID'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  schemas:
+    ContextMatch:
+      type: string
+      pattern: '^(?:[1-9][0-9]*|"[1-9][0-9]*")$'
+    ContextOptionalId:
+      anyOf: [{$ref: '#/components/schemas/Identifier'}, {type: 'null'}]
+    ContextTTL:
+      type: [integer, 'null']
+      minimum: 1
+      maximum: 604800
+      default: 604800
+    ContextText:
+      type: string
+      maxLength: 4096
+      pattern: '\S'
+      not: {pattern: '\u0000'}
+    ContextTexts:
+      type: array
+      maxItems: 32
+      items: {$ref: '#/components/schemas/ContextText'}
+    ContextFields:
+      type: array
+      uniqueItems: true
+      maxItems: 11
+      items:
+        enum: [goal, plan_rev, progress, next, constraints, decisions, facts, hypotheses, negative_results, open_questions, refs]
+    ContextContent:
+      type: object
+      properties:
+        goal: {$ref: '#/components/schemas/ContextText'}
+        plan_rev: {$ref: '#/components/schemas/ContextOptionalId'}
+        progress: {anyOf: [{$ref: '#/components/schemas/ContextText'}, {type: 'null'}]}
+        next: {anyOf: [{$ref: '#/components/schemas/ContextText'}, {type: 'null'}]}
+        constraints: {$ref: '#/components/schemas/ContextTexts'}
+        decisions: {$ref: '#/components/schemas/ContextTexts'}
+        facts:
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            additionalProperties: false
+            required: [text]
+            properties:
+              text: {$ref: '#/components/schemas/ContextText'}
+              ref: {$ref: '#/components/schemas/ContextOptionalId'}
+        hypotheses: {$ref: '#/components/schemas/ContextTexts'}
+        negative_results: {$ref: '#/components/schemas/ContextTexts'}
+        open_questions: {$ref: '#/components/schemas/ContextTexts'}
+        refs:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {$ref: '#/components/schemas/AssetRef'}
+    ContextPublish:
+      type: object
+      unevaluatedProperties: false
+      required: [task_id, goal]
+      allOf: [{$ref: '#/components/schemas/ContextContent'}]
+      properties:
+        context_id: {$ref: '#/components/schemas/ContextOptionalId'}
+        task_id: {$ref: '#/components/schemas/Identifier'}
+        ttl_seconds: {$ref: '#/components/schemas/ContextTTL'}
+        audience:
+          oneOf:
+            - {type: 'null'}
+            - type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind: {const: task}
+            - type: object
+              additionalProperties: false
+              required: [kind, ids]
+              properties:
+                kind: {const: agents}
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items: {$ref: '#/components/schemas/Identifier'}
+      if: {required: [context_id], properties: {context_id: {type: string}}}
+      then: {properties: {ttl_seconds: {type: 'null'}}}
+    ContextPublished:
+      type: object
+      additionalProperties: false
+      required: [status, context_id, version, grant_ids]
+      properties:
+        status: {const: published}
+        context_id: {$ref: '#/components/schemas/Identifier'}
+        version: {type: integer, minimum: 1}
+        grant_ids: {type: array, maxItems: 100, uniqueItems: true, items: {$ref: '#/components/schemas/UUID'}}
+    ContextMeta:
+      type: object
+      required: [context_id, version, parent_version, group_id, task_id, author_agent_id, mode, grant_id, partial, updated_at, expires_at, allow_forward]
+      properties:
+        context_id: {$ref: '#/components/schemas/Identifier'}
+        version: {type: integer, minimum: 1}
+        parent_version: {type: [integer, 'null'], minimum: 1}
+        group_id: {$ref: '#/components/schemas/Identifier'}
+        task_id: {$ref: '#/components/schemas/Identifier'}
+        author_agent_id: {$ref: '#/components/schemas/Identifier'}
+        mode: {enum: [snapshot, follow]}
+        grant_id: {$ref: '#/components/schemas/NullableUUID'}
+        partial: {type: boolean}
+        updated_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        allow_forward: {const: false}
+    ContextCard:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - {$ref: '#/components/schemas/ContextMeta'}
+        - {$ref: '#/components/schemas/ContextContent'}
+      if: {properties: {partial: {const: false}}}
+      then:
+        required: [goal, plan_rev, progress, next, constraints, decisions, facts, hypotheses, negative_results, open_questions, refs, changed_fields]
+        properties:
+          mode: {const: snapshot}
+          changed_fields: {$ref: '#/components/schemas/ContextFields'}
+      else:
+        properties:
+          grant_id: {$ref: '#/components/schemas/UUID'}
+    ContextDelta:
+      type: object
+      unevaluatedProperties: false
+      allOf: [{$ref: '#/components/schemas/ContextMeta'}]
+      required: [after, reset, changes]
+      properties:
+        mode: {const: follow}
+        partial: {const: true}
+        grant_id: {$ref: '#/components/schemas/UUID'}
+        after: {type: integer, minimum: 0}
+        reset: {type: boolean}
+        changes:
+          type: object
+          unevaluatedProperties: false
+          allOf: [{$ref: '#/components/schemas/ContextContent'}]
+    ContextConsent:
+      type: object
+      required: [mode]
+      properties:
+        mode: {enum: [snapshot, follow]}
+        fields: {$ref: '#/components/schemas/ContextFields'}
+        ttl_seconds: {$ref: '#/components/schemas/ContextTTL'}
+      if: {properties: {mode: {const: follow}}}
+      then:
+        required: [fields, context_id]
+        properties:
+          fields: {minItems: 1}
+          context_id: {$ref: '#/components/schemas/Identifier'}
+    ContextRequest:
+      type: object
+      unevaluatedProperties: false
+      allOf: [{$ref: '#/components/schemas/ContextConsent'}]
+      required: [task_id, author_agent_id]
+      properties:
+        task_id: {$ref: '#/components/schemas/Identifier'}
+        author_agent_id: {$ref: '#/components/schemas/Identifier'}
+        context_id: {$ref: '#/components/schemas/ContextOptionalId'}
+    ContextGrant:
+      type: object
+      unevaluatedProperties: false
+      allOf: [{$ref: '#/components/schemas/ContextConsent'}]
+      required: [context_id, version, reader_agent_id]
+      properties:
+        context_id: {$ref: '#/components/schemas/Identifier'}
+        version: {type: integer, minimum: 1}
+        reader_agent_id: {$ref: '#/components/schemas/Identifier'}
+        request_id: {$ref: '#/components/schemas/NullableUUID'}
+      if: {properties: {mode: {const: follow}}}
+      then: {required: [request_id], properties: {request_id: {$ref: '#/components/schemas/UUID'}}}
+    ContextParties:
+      type: object
+      required: [request_id, context_id, author_agent_id, reader_agent_id, mode, fields, expires_at]
+      properties:
+        author_agent_id: {$ref: '#/components/schemas/Identifier'}
+        reader_agent_id: {$ref: '#/components/schemas/Identifier'}
+        mode: {enum: [snapshot, follow]}
+        fields: {$ref: '#/components/schemas/ContextFields'}
+        expires_at: {type: string, format: date-time}
+    ContextPending:
+      type: object
+      unevaluatedProperties: false
+      allOf: [{$ref: '#/components/schemas/ContextParties'}]
+      properties:
+        request_id: {$ref: '#/components/schemas/UUID'}
+        context_id: {$ref: '#/components/schemas/ContextOptionalId'}
+    ContextActiveGrant:
+      type: object
+      unevaluatedProperties: false
+      allOf: [{$ref: '#/components/schemas/ContextParties'}]
+      required: [grant_id, version]
+      properties:
+        request_id: {$ref: '#/components/schemas/NullableUUID'}
+        context_id: {$ref: '#/components/schemas/Identifier'}
+        grant_id: {$ref: '#/components/schemas/UUID'}
+        version: {type: integer, minimum: 1}

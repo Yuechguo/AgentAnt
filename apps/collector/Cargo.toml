@@ -1,0 +1,23 @@
+[package]
+name = "ant-collector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ant-collector"
+path = "src/main.rs"
+
+[dependencies]
+ant-knowledge = { path = "../../adapters/knowledge" }
+ant-ports = { path = "../../crates/ports" }
+base64.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true

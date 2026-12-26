@@ -1,0 +1,8 @@
+{
+  "run_id": "synthetic-full",
+  "revision": "sample-v1",
+  "metric": "cache_hit_ratio",
+  "window": {"start_s": 0, "end_s": 600},
+  "result": 0.63,
+  "limitations": "Includes warm-up. Request set not recorded; denominator unverified."
+}

@@ -1,0 +1,10 @@
+[package]
+name = "ant-knowledge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ant-ports = { path = "../../crates/ports" }
+sha2.workspace = true

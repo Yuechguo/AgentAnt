@@ -1,0 +1,5 @@
+{
+  "target": { "kind": "task", "id": "t-42" },
+  "type": "question",
+  "body": "Does the steady-state report include warmup requests?"
+}

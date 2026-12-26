@@ -1,0 +1,8 @@
+{
+  "target": { "kind": "task", "id": "t-42" },
+  "task_id": "t-42",
+  "thread_id": "d9319c11-1c22-4dfb-8e6d-15258ca6ddcc",
+  "reply_to": "5f46ca42-7048-4844-91e3-24c8b1ca7249",
+  "type": "answer",
+  "body": "No. The steady-state window starts after warmup."
+}

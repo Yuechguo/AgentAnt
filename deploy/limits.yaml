@@ -1,0 +1,68 @@
+# D33 synthetic reference, not a second source of live policy.
+# test_limits.py checks PostgreSQL defaults, role caps and rollout arithmetic.
+version: 1
+shared:
+  # One bucket per group and one per current Agent epoch, across all proxies.
+  # rpm = continuous refill per minute, burst = bucket size, active = leases.
+  defaults:
+    mail:
+      group_rpm: 120000
+      group_burst: 4000
+      group_active: 12
+      agent_rpm: 60000
+      agent_burst: 2000
+      agent_active: 8
+    knowledge:
+      group_rpm: 6000
+      group_burst: 200
+      group_active: 4
+      agent_rpm: 3000
+      agent_burst: 100
+      agent_active: 2
+    control:
+      group_rpm: 30000
+      group_burst: 1000
+      group_active: 8
+      agent_rpm: 15000
+      agent_burst: 500
+      agent_active: 4
+  lease_ms: 10000
+  lock_timeout_ms: 150
+
+proxy:
+  request_timeout_ms: 8000
+  admission_timeout_ms: 750
+  release_timeout_ms: 100
+  lanes:
+    mail: {active: 4, waiting: 96, max_wait_ms: 500}
+    knowledge: {active: 1, waiting: 8, max_wait_ms: 150, handler_timeout_ms: 4000}
+    control: {active: 2, waiting: 32, max_wait_ms: 500}
+  # Existing D30 caps, separate from short HTTP requests.
+  sse: {connections: 128, listen: 1, reads: 3, frames: 128, bytes: 262144}
+
+database:
+  # Counts include overlap during rolling replacement. ant_jobs is a
+  # one-connection lab executor. LISTEN and quota checks use ant_proxy's pool.
+  roles:
+    ant_proxy:  {per_process: 8, before: 2, peak: 4, role_cap: 32}
+    ant_ingest: {per_process: 8, before: 1, peak: 2, role_cap: 16}
+    ant_worker: {per_process: 8, before: 1, peak: 2, role_cap: 16}
+    ant_jobs:   {per_process: 1, before: 1, peak: 8, role_cap: 8}
+  totals: {before: 33, peak: 72}
+  recovery_reserve: 8
+  # peak + recovery_reserve < max_connections - both PostgreSQL reservations.
+  pool_acquire_timeout_ms: 3000
+  statement_timeout_ms: 4000
+  lock_timeout_ms: 2000
+
+alerts:
+  # Only lane, constant reason and aggregates, never labels from requests.
+  log_prefix: ant_limit
+  warning_interval_ms: 5000
+  queue_warn_ms: 100
+  admission_pool_warn_ms: 50
+  # Run separately as an operator; do not scan the outbox on each request.
+  oldest_unhinted_warn_seconds: 60
+  oldest_unhinted_sql: |
+    SELECT coalesce(greatest(0, extract(epoch FROM clock_timestamp() - min(created_at))), 0)
+      FROM event_outbox WHERE hinted_at IS NULL;

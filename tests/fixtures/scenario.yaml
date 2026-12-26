@@ -1,0 +1,53 @@
+{
+  "synthetic_only": true,
+  "clock": "2026-12-24T08:00:00Z",
+  "agents": {"route-a": "user-a", "cache-b": "user-b", "review-c": "user-c", "notes-a": "user-a"},
+  "membership_epochs": {
+    "pd-routing": {"route-a": 1, "cache-b": 1, "review-c": 1},
+    "isolated-lab": {"route-a": 1},
+    "ordinary-traffic": {"route-a": 1, "cache-b": 1}
+  },
+  "task": {
+    "id": "t-42", "group": "pd-routing", "item": "item-1", "plan_rev": "plan-4",
+    "participants": ["route-a", "cache-b"], "status_only": ["review-c"],
+    "rule": "Compare only after aligning measurement windows and request sets."
+  },
+  "interleaved_views": [{"task": "t-43", "seq": 101}, {"task": "t-42", "seq": 102}],
+  "assets": {
+    "ctx-a7@3": {"audience": ["cache-b"], "expires_at": "2026-12-25T08:00:00Z", "allow_forward": false},
+    "ev-12@r5": {"audience": ["route-a", "cache-b"], "expires_at": "2026-12-26T08:00:00Z"}
+  },
+  "send": {
+    "sender": "route-a", "operation_key": "req-a-0031", "task_id": "t-42",
+    "target": {"kind": "agent", "id": "cache-b"}, "type": "question",
+    "body_sample": "private_message", "context_refs": [{"id": "ctx-a7", "version": 3}],
+    "deadline_at": "2026-12-24T09:00:00Z"
+  },
+  "samples": {
+    "private_message": "Check the window and denominator independently.",
+    "targeted_card": "Verify whether both measurements cover identical requests.",
+    "raw_report": "Synthetic source-only request trace.",
+    "internal_case": "Synthetic unpublished case.",
+    "model_fragment": "Synthetic private session fragment. No model call."
+  },
+  "interruptions": ["before_commit", "after_commit"],
+  "delivery_load": {"singles": 9000, "doubles": 1000, "replays": 1000},
+  "git_jobs": ["initial", "revised", "deleted", "initial", "revised"],
+  "synthetic_grants": {
+    "git-methods": {"owner": "user-a", "scope": "Read-only allowlist on the generated main branch"},
+    "triage-internal": {
+      "owner": "case-owner", "group": "triage-core", "asset": "core-12",
+      "scope": "One generated internal Git document. No transfer to the support desk.",
+      "separate_edition": "triage-fde/latency@public-1"
+    },
+    "svc-results": {
+      "owner": "user-b", "snapshot": "ev-12@r5",
+      "sha256": {
+        "full/summary.json": "2d077fc061f93b503704890d276c5e7b33ec5b01a191ad0ccf448bd69a62d6a5",
+        "steady/summary.json": "e21f40885b93dda9a5581d9df3beca4a6f770d0b28f8b012e0535adf57e35369"
+      }
+    }
+  },
+  "witness": "user-c (synthetic only; business conclusions require independent Owner review)",
+  "cleanup": "Use a fresh run_id. Discard in-memory state and the temporary Git directory on exit. Remove only this run's isolated test rows; never reset shared stores."
+}

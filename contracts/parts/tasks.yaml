@@ -1,0 +1,662 @@
+paths:
+  /ant/v1/groups/{g}/tasks:
+    get:
+      operationId: list_tasks
+      parameters:
+        - &group {$ref: '#/components/parameters/Group'}
+        - {name: mine, in: query, schema: {type: boolean, const: true, default: true}}
+        - {name: after, in: query, schema: &id {$ref: '#/components/schemas/Identifier'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+      responses:
+        '200':
+          description: Current binding only, in ascending task ID order
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tasks, next_cursor]
+                properties:
+                  tasks: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/TaskCard'}}
+                  next_cursor: &maybeId {oneOf: [*id, {type: 'null'}]}
+        default: &error {$ref: '#/components/responses/Error'}
+    post:
+      operationId: create_task
+      description: Include the calling Agent. At least two distinct Owners must participate.
+      parameters: [*group, &key {$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [task_id, participants]
+              properties:
+                task_id: *id
+                participants: &participants {type: array, minItems: 2, maxItems: 16, uniqueItems: true, items: *id}
+                observers: &ids {type: array, maxItems: 16, uniqueItems: true, items: *id}
+      responses:
+        '200':
+          description: Initial audience fixed; nobody has signed or claimed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, task_id]
+                properties: {status: {const: created}, task_id: *id}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}:
+    get:
+      operationId: task_detail
+      parameters: [*group, &task {name: t, in: path, required: true, schema: *id}]
+      responses:
+        '200':
+          description: Status only for observers. No private mail or sealed opinions.
+          content:
+            application/json:
+              schema:
+                oneOf: [{$ref: '#/components/schemas/TaskObserver'}, {$ref: '#/components/schemas/TaskDetail'}]
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/handshakes:
+    post:
+      operationId: task_handshake
+      parameters: &write [*group, *task, *key]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TaskHandshake'}}}
+      responses:
+        '200':
+          description: Agent scope published
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [status], properties: {status: {const: introduced}}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/handshake-acks:
+    post:
+      operationId: task_acknowledge
+      parameters: *write
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TaskHandshakeAck'}}}
+      responses:
+        '200':
+          description: Peer acknowledged by the caller, never an AGREE
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [status], properties: {status: {const: acknowledged}}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/rounds:
+    post:
+      operationId: task_round
+      description: Start at expected_round zero. A new objection or restart invalidates this topic only.
+      parameters: *write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [topic_id, expected_round, proposal]
+              properties:
+                topic_id: *id
+                expected_round: &counter {type: integer, minimum: 0}
+                proposal: &paragraph {type: string, minLength: 1, maxLength: 2048}
+                evidence: &evidence {type: array, maxItems: 16, uniqueItems: true, items: {$ref: '#/components/schemas/AssetRef'}}
+                restart: &flag {type: boolean}
+                objection: &objection {oneOf: [{$ref: '#/components/schemas/TaskObjection'}, {type: 'null'}]}
+      responses:
+        '200':
+          description: Turn appended and convergence re-evaluated
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [topic_id, round_no, converged, packet_id]
+                properties: {topic_id: *id, round_no: &positive {type: integer, minimum: 1}, converged: *flag, packet_id: &uuid {$ref: '#/components/schemas/UUID'}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/plans:
+    post:
+      operationId: revise_plan
+      description: SHA-256 over the exact UTF-8 body. A plan revision is unique and immutable within its topic.
+      parameters: *write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [topic_id, plan_rev, expected_round, body, criteria, responsible, reviewers]
+              properties:
+                topic_id: *id
+                plan_rev: *id
+                previous_rev: *maybeId
+                expected_round: {type: integer, minimum: 2}
+                body: &body {type: string, minLength: 1, maxLength: 8192}
+                criteria: &criteria {$ref: '#/components/schemas/TaskCriteria'}
+                responsible: &actors {type: array, minItems: 1, maxItems: 16, uniqueItems: true, items: *id}
+                reviewers: *actors
+                deputies: *ids
+                legacy_md5: &md5 {oneOf: [{type: string, pattern: '^[0-9a-fA-F]{32}$'}, {type: 'null'}]}
+      responses:
+        '200':
+          description: Awaiting explicit Owner confirmations
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, topic_id, plan_rev, digest]
+                properties: {status: {const: pending}, topic_id: *id, plan_rev: *id, digest: &digest {type: string, pattern: '^[0-9a-f]{64}$'}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/agreements:
+    post:
+      operationId: agree_plan
+      parameters: &signed [*group, *task, *key, &owner {name: X-Owner-Authorization, in: header, required: true, schema: {type: string}, description: Bearer login of the current Agent Owner}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [topic_id, plan_rev, digest, decision]
+              properties: {topic_id: *id, plan_rev: *id, digest: *digest, decision: {const: AGREE}}
+      responses:
+        '200':
+          description: One authenticated human signature per revision and Owner
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [topic_id, plan_rev, status]
+                properties: {topic_id: *id, plan_rev: *id, status: {enum: [pending, agreed]}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/items:
+    post:
+      operationId: create_item
+      parameters: *write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_id, topic_id, plan_rev, brief]
+              properties:
+                item_id: *id
+                topic_id: *id
+                plan_rev: *id
+                brief: &line {type: string, minLength: 1, maxLength: 1024}
+                candidates: {oneOf: [*actors, {type: 'null'}]}
+                depends_on: *ids
+      responses: &itemResponse
+        '200':
+          description: Committed item transition with version and assignment epoch
+          content: {application/json: {schema: {$ref: '#/components/schemas/TaskItemReceipt'}}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/items/{id}/release:
+    post:
+      operationId: release_item
+      parameters: [*group, *task, &object {name: id, in: path, required: true, schema: *id}, *key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_version, assignment_epoch]
+              properties: {item_version: *positive, assignment_epoch: *counter}
+      responses: *itemResponse
+  /ant/v1/groups/{g}/tasks/{t}/items/{id}/suspend:
+    post:
+      operationId: suspend_item
+      parameters: &signedItem [*group, *task, *object, *key, *owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_version, assignment_epoch, reason]
+              properties: {item_version: *positive, assignment_epoch: *counter, reason: *line}
+      responses: *itemResponse
+  /ant/v1/groups/{g}/tasks/{t}/items/{id}/reassignment:
+    post:
+      operationId: reassign_item
+      parameters: *signedItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_version, assignment_epoch, reason, checked_work, external_ids, evidence, outcome]
+              properties:
+                item_version: *positive
+                assignment_epoch: *counter
+                reason: *line
+                checked_work: *paragraph
+                external_ids: *ids
+                evidence: *evidence
+                outcome: &outcome {enum: [unknown, safe_to_resume, completed]}
+                observed_result: {oneOf: [{$ref: '#/components/schemas/TaskObservation'}, {type: 'null'}]}
+      responses: *itemResponse
+  /ant/v1/groups/{g}/tasks/{t}/items/{id}/force-release:
+    post:
+      operationId: force_release
+      parameters: *signedItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_version, assignment_epoch, handoff_id, reason]
+              properties: {item_version: *positive, assignment_epoch: *counter, handoff_id: *uuid, reason: *paragraph}
+      responses: *itemResponse
+  /ant/v1/groups/{g}/tasks/{t}/results:
+    post:
+      operationId: submit_result
+      parameters: *write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_id, item_version, assignment_epoch, plan_rev, result, evidence]
+              properties:
+                item_id: *id
+                item_version: *positive
+                assignment_epoch: *counter
+                plan_rev: *id
+                result: {$ref: '#/components/schemas/TaskObservation'}
+                evidence: &requiredEvidence {type: array, minItems: 1, maxItems: 16, uniqueItems: true, items: {$ref: '#/components/schemas/AssetRef'}}
+      responses: *itemResponse
+  /ant/v1/groups/{g}/tasks/{t}/results/{id}/reviews:
+    post:
+      operationId: review_result
+      parameters: [*group, *task, {name: id, in: path, required: true, schema: *uuid}, *key, *owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [item_version, assignment_epoch, accept, verification, reason]
+              properties:
+                item_version: *positive
+                assignment_epoch: *counter
+                accept: *flag
+                verification: &verification {enum: [referenced, inspected, reproduced]}
+                reason: *paragraph
+                skip_reason: &skip {oneOf: [&short {type: string, minLength: 1, maxLength: 512}, {type: 'null'}]}
+              if: {properties: {accept: {const: true}}}
+              then: {required: [skip_reason], properties: {verification: {enum: [inspected, reproduced]}, skip_reason: *short}}
+      responses: *itemResponse
+  /ant/v1/groups/{g}/tasks/{t}/consultations:
+    post:
+      operationId: create_consultation
+      parameters: *write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [consultation_id, question, criteria, reviewers, evidence, deadline_seconds]
+              properties:
+                consultation_id: *id
+                question: *paragraph
+                criteria: *line
+                reviewers: *participants
+                evidence: *evidence
+                deadline_seconds: {type: integer, minimum: 60, maximum: 604800}
+      responses:
+        '200':
+          description: Question and fixed evidence packet visible only to selected readers
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [consultation_id, packet_id, status, review_mode]
+                properties: {consultation_id: *id, packet_id: *uuid, status: {const: sealed}, review_mode: &ordinary {const: ordinary}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/consultations/{id}:
+    get:
+      operationId: task_consultation
+      parameters: [*group, *task, *object]
+      responses:
+        '200':
+          description: First round reveals neither counts nor authors until all respond or the deadline passes
+          content: {application/json: {schema: {$ref: '#/components/schemas/TaskConsultation'}}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/consultations/{id}/opinions:
+    post:
+      operationId: seal_opinion
+      parameters: &roomWrite [*group, *task, *object, *key]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TaskOpinion'}}}
+      responses:
+        '200':
+          description: One sealed response, including a refusal
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, review_mode]
+                properties: {status: {const: recorded}, review_mode: *ordinary}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/consultations/{id}/critiques:
+    post:
+      operationId: critique_opinion
+      parameters: *roomWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target, critique]
+              properties: {target: *id, critique: *paragraph}
+      responses:
+        '200':
+          description: Cross-review recorded after unsealing
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [status], properties: {status: {const: commented}}}
+        default: *error
+  /ant/v1/groups/{g}/tasks/{t}/consultations/{id}/decision:
+    post:
+      operationId: decide_consultation
+      parameters: *signedItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties: {decision: *paragraph}
+      responses:
+        '200':
+          description: Creator Owner recorded a decision; no automatic execution
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [status], properties: {status: {const: decided}}}
+        default: *error
+components:
+  schemas:
+    TaskObserver:
+      type: object
+      additionalProperties: false
+      required: [task_id, role, status, updated_at]
+      properties:
+        task_id: *id
+        role: {const: observer}
+        status: &taskStatus {enum: [planning, active, paused, completed]}
+        updated_at: *positive
+    TaskCard:
+      oneOf:
+        - {$ref: '#/components/schemas/TaskObserver'}
+        - type: object
+          additionalProperties: false
+          required: [task_id, role, status, updated_at, my_items]
+          properties:
+            task_id: *id
+            role: {const: participant}
+            status: *taskStatus
+            updated_at: *positive
+            my_items: &myItems {type: array, maxItems: 128, items: *id}
+    TaskHandshake:
+      type: object
+      additionalProperties: false
+      required: [scope, version, baseline, metric, limits, excludes]
+      properties: {scope: *short, version: *short, baseline: *short, metric: *short, limits: *short, excludes: *short}
+    TaskHandshakeAck:
+      type: object
+      additionalProperties: false
+      required: [peer, difference, constraints]
+      properties: {peer: *id, difference: &difference {enum: [resolved, pending, incomparable]}, constraints: *line}
+    TaskObjection:
+      type: object
+      additionalProperties: false
+      required: [objection_id, action, reason]
+      properties: {objection_id: *id, action: {enum: [open, resolve, reopen]}, reason: *line}
+    TaskCriteria:
+      type: object
+      additionalProperties: false
+      required: [metric, baseline, verify, success, failure, invalid]
+      properties: {metric: *short, baseline: *short, verify: *short, success: *short, failure: *short, invalid: *short}
+    TaskPlanDocument:
+      type: object
+      required: [topic_id, plan_rev, previous_rev, body, digest, legacy_md5, criteria, responsible, reviewers, deputies, author, provisioned, round_no]
+      properties:
+        topic_id: *id
+        plan_rev: *id
+        previous_rev: *maybeId
+        body: *body
+        digest: *digest
+        legacy_md5: *md5
+        criteria: *criteria
+        responsible: *actors
+        reviewers: *actors
+        deputies: *ids
+        author: *id
+        provisioned: *flag
+        round_no: *counter
+    TaskItemReceipt:
+      type: object
+      additionalProperties: false
+      required: [item_id, item_version, assignment_epoch, status]
+      properties:
+        item_id: *id
+        item_version: *positive
+        assignment_epoch: *counter
+        status: &itemStatus {enum: [available, claimed, submitted, accepted, suspended, reassignment_pending]}
+        handoff_id: *uuid
+        packet_id: *uuid
+        result_id: *uuid
+        review_mode: *ordinary
+    TaskItem:
+      type: object
+      additionalProperties: false
+      required: [item_id, topic_id, plan_rev, brief, item_version, assignment_epoch, state, assignee_id, eligible, reviewers, depends_on, plans_ready, dependencies_met, pause_reason, result_id, handoff_id]
+      properties:
+        item_id: *id
+        topic_id: *id
+        plan_rev: *id
+        brief: *line
+        item_version: *positive
+        assignment_epoch: *counter
+        state: *itemStatus
+        assignee_id: *maybeId
+        eligible: *ids
+        reviewers: *actors
+        depends_on: *ids
+        plans_ready: *flag
+        dependencies_met: *flag
+        pause_reason: {oneOf: [*line, {type: 'null'}]}
+        result_id: &maybeUUID {oneOf: [*uuid, {type: 'null'}]}
+        handoff_id: *maybeUUID
+    TaskObservation:
+      type: object
+      additionalProperties: false
+      required: [original_version, finding, conditions]
+      properties: {original_version: *id, finding: &finding {type: string, minLength: 1, maxLength: 4096}, conditions: *line}
+    TaskReview:
+      type: object
+      additionalProperties: false
+      required: [agent_id, accept, verification, reason, skip_reason, review_mode]
+      properties: {agent_id: *id, accept: *flag, verification: *verification, reason: *paragraph, skip_reason: *skip, review_mode: *ordinary}
+    TaskResult:
+      type: object
+      additionalProperties: false
+      required: [result_id, item_id, agent_id, executor_id, item_version, assignment_epoch, original_version, plan_rev, finding, conditions, evidence, review]
+      properties:
+        result_id: *uuid
+        item_id: *id
+        agent_id: *id
+        executor_id: *id
+        item_version: *positive
+        assignment_epoch: *counter
+        original_version: *id
+        plan_rev: *id
+        finding: *finding
+        conditions: *line
+        evidence: *requiredEvidence
+        review: {oneOf: [{$ref: '#/components/schemas/TaskReview'}, {type: 'null'}]}
+    TaskHandoff:
+      type: object
+      additionalProperties: false
+      required: [handoff_id, item_id, agent_id, item_version, assignment_epoch, previous_agent, pause_reason, reason, checked_work, external_ids, outcome, evidence, reviewer, decision]
+      properties:
+        handoff_id: *uuid
+        item_id: *id
+        agent_id: *id
+        item_version: *positive
+        assignment_epoch: *counter
+        previous_agent: *maybeId
+        pause_reason: *line
+        reason: *line
+        checked_work: *paragraph
+        external_ids: *ids
+        outcome: *outcome
+        evidence: *evidence
+        reviewer: *maybeId
+        decision: &decision {oneOf: [*paragraph, {type: 'null'}]}
+    TaskDetail:
+      type: object
+      additionalProperties: false
+      required: [task_id, role, status, updated_at, my_items, lead_id, participants, observers, topics, plans, items, handshakes, acknowledgments, rounds, objections, plan_history, results, handoffs, consultations]
+      properties:
+        task_id: *id
+        role: {const: participant}
+        status: *taskStatus
+        updated_at: *positive
+        my_items: *myItems
+        lead_id: *id
+        participants: *ids
+        observers: *ids
+        topics:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [topic_id, round_no, converged, status, plan_rev]
+            properties: {topic_id: *id, round_no: *counter, converged: *flag, status: &planStatus {enum: [draft, pending, agreed]}, plan_rev: *maybeId}
+        plans:
+          type: array
+          maxItems: 16
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/TaskPlanDocument'}
+              - type: object
+                required: [status, agreed_by]
+                properties: {status: *planStatus, agreed_by: *ids}
+            unevaluatedProperties: false
+        items: {type: array, maxItems: 128, items: {$ref: '#/components/schemas/TaskItem'}}
+        handshakes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent_id, scope, version, baseline, metric, limits, excludes]
+            properties: {agent_id: *id, scope: *short, version: *short, baseline: *short, metric: *short, limits: *short, excludes: *short}
+        acknowledgments:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent_id, peer, difference, constraints]
+            properties: {agent_id: *id, peer: *id, difference: *difference, constraints: *line}
+        rounds:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [topic_id, round_no, agent_id, proposal, evidence, objection, restart]
+            properties: {topic_id: *id, round_no: *positive, agent_id: *id, proposal: *paragraph, evidence: *evidence, objection: *objection, restart: *flag}
+        objections:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [topic_id, objection_id, raised_by, resolved, last_round]
+            properties: {topic_id: *id, objection_id: *id, raised_by: *id, resolved: *flag, last_round: *positive}
+        plan_history: {type: array, items: {$ref: '#/components/schemas/TaskPlanDocument', unevaluatedProperties: false}}
+        results: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/TaskResult'}}
+        handoffs: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/TaskHandoff'}}
+        consultations: {type: array, maxItems: 32, items: *id}
+    TaskOpinion:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties: {action: {const: decline}}
+        - type: object
+          additionalProperties: false
+          required: [action, suggestion, evidence, failure_conditions, retry_when, confidence, validation_cost]
+          properties:
+            action: {const: advise}
+            suggestion: *finding
+            evidence: &opinionRefs {type: array, maxItems: 16, items: {$ref: '#/components/schemas/AssetRef'}}
+            failure_conditions: *line
+            retry_when: *line
+            confidence: &confidence {type: integer, minimum: 0, maximum: 100}
+            validation_cost: *short
+    TaskConsultation:
+      type: object
+      additionalProperties: false
+      required: [consultation_id, question, criteria, evidence, review_mode, deadline, phase, opinions, critiques, decision]
+      properties:
+        consultation_id: *id
+        question: *paragraph
+        criteria: *line
+        evidence: *evidence
+        review_mode: *ordinary
+        deadline: *positive
+        phase: {enum: [sealed, revealed, decided]}
+        opinions:
+          type: array
+          maxItems: 16
+          items:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [agent_id, action]
+                properties: {agent_id: *id, action: {const: decline}}
+              - type: object
+                additionalProperties: false
+                required: [agent_id, action, suggestion, evidence, failure_conditions, retry_when, confidence, validation_cost]
+                properties: {agent_id: *id, action: {const: advise}, suggestion: *finding, evidence: *opinionRefs, failure_conditions: *line, retry_when: *line, confidence: *confidence, validation_cost: *short}
+        critiques:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent_id, target, critique]
+            properties: {agent_id: *id, target: *id, critique: *paragraph}
+        decision: *decision
+      if: {properties: {phase: {const: sealed}}}
+      then: {properties: {opinions: {maxItems: 0}, critiques: {maxItems: 0}, decision: {type: 'null'}}}

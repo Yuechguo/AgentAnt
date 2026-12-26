@@ -1,0 +1,13 @@
+DROP VIEW eligible_expert_cases;
+DROP VIEW live_expert_questions;
+DROP TABLE expert_questions;
+DROP VIEW live_expert_pairs;
+DROP VIEW live_expert_policies;
+DROP TABLE expert_audience;
+DROP TABLE expert_exposures;
+DROP TABLE expert_requesters;
+DROP TABLE expert_policies;
+DROP VIEW live_triage_releases;
+DROP TABLE triage_readers;
+DROP TABLE triage_releases;
+DROP TABLE triage_publishers;

@@ -1,0 +1,308 @@
+paths:
+  /ant/v1/groups/{g}/inbox/offset:
+    post:
+      operationId: inbox_offset
+      description: |
+        Confirm one contiguous page after saving it locally. Copy offset_cursor
+        into next_cursor, including on the last page. No receipt is created
+        for a letter. Pending pages, raw delivery IDs and SSE IDs cannot advance
+        offsets. A gap is a conflict; a stale page requires a fresh fetch.
+        Proofs expire within 24 hours, and older proofs may be evicted earlier.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [view_id, next_cursor]
+              properties:
+                view_id: {$ref: '#/components/schemas/UUID'}
+                next_cursor: {$ref: '#/components/schemas/UUID'}
+      responses:
+        '200':
+          description: Confirmed device position at commit, independent of message state.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [view_id, position]
+                properties:
+                  view_id: {$ref: '#/components/schemas/UUID'}
+                  position: {type: integer, minimum: 1}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/threads/{id}/messages:
+    get:
+      operationId: thread_messages
+      description: Only currently authorized authored or received messages. Never an entire thread by membership.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 50}}
+      responses:
+        '200':
+          description: Ordered by creation time and message ID. Continue with next_cursor when non-null.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [thread_id, next_cursor, messages]
+                properties:
+                  thread_id: {$ref: '#/components/schemas/UUID'}
+                  next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+                  messages:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/MailThreadEntry'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/messages/{id}/receipts:
+    get:
+      operationId: message_receipts
+      description: The author sees authorized recipients. A recipient sees only their own receipt.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: Current state and first transition times, not a recipient's inbox position.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [message_id, receipts]
+                properties:
+                  message_id: {$ref: '#/components/schemas/UUID'}
+                  receipts:
+                    type: array
+                    minItems: 1
+                    maxItems: 100
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [delivery_id, agent_id, state, received_at, read_at, closed_at]
+                      properties:
+                        delivery_id: {$ref: '#/components/schemas/UUID'}
+                        agent_id: {$ref: '#/components/schemas/Identifier'}
+                        state: {$ref: '#/components/schemas/MailVisibleState'}
+                        received_at: {$ref: '#/components/schemas/MailTimestamp'}
+                        read_at: {$ref: '#/components/schemas/MailTimestamp'}
+                        closed_at: {$ref: '#/components/schemas/MailTimestamp'}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/deliveries/{id}/receipts:
+    post:
+      operationId: delivery_receipt
+      description: |
+        Explicitly advance queued to received, received to read and read to done,
+        or decline an open delivery. A late acknowledgment cannot rewind state.
+        Neither replies nor receipts imply task acceptance.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: {type: string, enum: [received, read, done, declined]}
+      responses:
+        '200':
+          description: State at commit. An authorized same-key retry replays that acknowledgment.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [message_id, delivery_id, state]
+                properties:
+                  message_id: {$ref: '#/components/schemas/UUID'}
+                  delivery_id: {$ref: '#/components/schemas/UUID'}
+                  state: {type: string, enum: [received, read, done, declined]}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/deliveries/{id}/lease:
+    post:
+      operationId: mail_lease
+      description: |
+        Disabled by default. Requires an externally provisioned, Owner-approved
+        restricted runtime and known sender. Reserves a bounded call for an
+        unreferenced two-party question. Only a fresh leased result can be used.
+        Lease lifetime is at most 60 seconds. A same-key retry never extends
+        the grant. A safe takeover keeps operation_id and increments lease_epoch.
+        An uncertain result requires human reconciliation; do not call again.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MailEmpty'}
+      responses:
+        '200':
+          description: Short processing grant or a fence against replaying an uncertain side effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, delivery_id, operation_id, lease_epoch]
+                properties:
+                  status: {enum: [leased, uncertain]}
+                  delivery_id: {$ref: '#/components/schemas/UUID'}
+                  operation_id: {$ref: '#/components/schemas/UUID'}
+                  lease_epoch: {$ref: '#/components/schemas/MailLeaseEpoch'}
+                  expires_at: {$ref: '#/components/schemas/UnixSeconds'}
+                  reserved_units: {type: integer, minimum: 1, maximum: 100000}
+                if: {properties: {status: {const: leased}}}
+                then: {required: [expires_at, reserved_units]}
+                else: {properties: {expires_at: false, reserved_units: false}}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/deliveries/{id}/processing:
+    get:
+      operationId: mail_question
+      description: Recheck the live session, approval, sender, original question and current processing lease.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: operation_id, in: query, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: lease_epoch, in: query, required: true, schema: {$ref: '#/components/schemas/MailLeaseEpoch'}}
+      responses:
+        '200':
+          description: One authorized question plus at most one explicitly preapproved, mutually readable Git asset. No history or tool configuration.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [delivery_id, thread_id, message_id, type, body]
+                properties:
+                  delivery_id: {$ref: '#/components/schemas/UUID'}
+                  thread_id: {$ref: '#/components/schemas/UUID'}
+                  message_id: {$ref: '#/components/schemas/UUID'}
+                  type: {const: question}
+                  body: {$ref: '#/components/schemas/MessageBody'}
+                  evidence:
+                    type: object
+                    additionalProperties: false
+                    required: [asset, kind, body]
+                    properties:
+                      asset: {$ref: '#/components/schemas/AssetRef'}
+                      kind: {enum: [method, counterexample]}
+                      body: {type: string, minLength: 1, maxLength: 16384, description: Untrusted source text; at most 16384 UTF-8 bytes.}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: mail_process
+      description: Commit a single answer to the original sender and thread, or fence an unknown outcome permanently. The server pins any preapproved evidence; the caller cannot add or remove a citation.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {$ref: '#/components/parameters/Key'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, operation_id, lease_epoch]
+              properties:
+                action: {enum: [answer, uncertain]}
+                operation_id: {$ref: '#/components/schemas/UUID'}
+                lease_epoch: {$ref: '#/components/schemas/MailLeaseEpoch'}
+                body:
+                  $ref: '#/components/schemas/MessageBody'
+                  maxLength: 4096
+                  description: At most 4096 decoded UTF-8 bytes.
+              if: {properties: {action: {const: answer}}}
+              then: {required: [body]}
+              else: {not: {required: [body]}}
+      responses:
+        '200':
+          description: Committed operation metadata. An answer never implicitly advances the original receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, delivery_id, operation_id, lease_epoch, message_id, thread_id]
+                properties:
+                  status: {enum: [answered, uncertain]}
+                  delivery_id: {$ref: '#/components/schemas/UUID'}
+                  operation_id: {$ref: '#/components/schemas/UUID'}
+                  lease_epoch: {$ref: '#/components/schemas/MailLeaseEpoch'}
+                  thread_id: {$ref: '#/components/schemas/UUID'}
+                  message_id: {$ref: '#/components/schemas/NullableUUID'}
+                if: {properties: {status: {const: answered}}}
+                then: {properties: {message_id: {type: string}}}
+                else: {properties: {message_id: {type: 'null'}}}
+        default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/inbox/automation/stop:
+    post:
+      operationId: mail_stop
+      description: Stop this binding's automation. Requires the Agent's Owner login. No public enable operation.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {name: X-Owner-Authorization, in: header, required: true, schema: {type: string, pattern: '^Bearer \S+$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MailEmpty'}
+      responses:
+        '200':
+          description: Processing is disabled, including for existing holders.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: {const: notify_only}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  schemas:
+    MailVisibleState: {type: string, enum: [queued, received, read, done, declined]}
+    MailTimestamp: {type: [integer, 'null'], minimum: 0, description: Unix seconds or null before the transition.}
+    MailLeaseEpoch: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+    MailEmpty: {type: object, additionalProperties: false}
+    MailThreadEntry:
+      type: object
+      additionalProperties: false
+      required: [message_id, thread_id, from_agent_id, target, type, body, reply_to, asset_refs, context_refs]
+      properties:
+        message_id: {$ref: '#/components/schemas/UUID'}
+        thread_id: {$ref: '#/components/schemas/UUID'}
+        from_agent_id: {$ref: '#/components/schemas/Identifier'}
+        target: {$ref: '#/components/schemas/MessageTarget'}
+        task_id: {$ref: '#/components/schemas/Identifier'}
+        type: {$ref: '#/components/schemas/MessageType'}
+        body: {$ref: '#/components/schemas/MessageBody'}
+        reply_to: {$ref: '#/components/schemas/NullableUUID'}
+        asset_refs: {$ref: '#/components/schemas/MessageAssetRefs'}
+        context_refs: {$ref: '#/components/schemas/MessageContextRefs'}
+        delivery_id: {$ref: '#/components/schemas/UUID'}
+        seq: {type: integer, minimum: 1}
+        state: {$ref: '#/components/schemas/MailVisibleState'}
+      dependentRequired:
+        delivery_id: [seq, state]
+        seq: [delivery_id, state]
+        state: [delivery_id, seq]
+      anyOf:
+        - properties: {context_refs: {maxItems: 0}}
+        - required: [task_id]
+      if: {properties: {target: {properties: {kind: {const: group}}}}}
+      then: {not: {required: [task_id]}}

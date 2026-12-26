@@ -1,0 +1,311 @@
+import { EventSourceParserStream } from 'eventsource-parser/stream'
+import * as v from 'valibot'
+import pkg from '../package.json' with { type: 'json' }
+import * as wire from './protocol.ts'
+
+const timeoutMs = 15_000
+const mockPath = '/model/v1/chat/completions'
+export const mockPrompt = 'lab: compare window_ms=60000'
+
+export class ProxyError extends Error {
+  readonly status: number
+  constructor(message: string, status = 0) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function explain(error: unknown) {
+  return error instanceof ProxyError ? error.message : 'No response from the proxy. Check the connection and try again.'
+}
+
+export function uncertain(error: unknown) {
+  return !(error instanceof ProxyError && error.status >= 400 && error.status < 500 && error.status !== 408)
+}
+
+// A form value always names one segment, never a relative path.
+export function segment(id: string) {
+  if (!wire.validIdentifier(id)) throw new ProxyError('Enter a valid ID (1–128 characters).', 400)
+  return encodeURIComponent(id)
+}
+
+function decode<S extends v.GenericSchema>(schema: S, data: unknown): v.InferOutput<S> {
+  const result = v.safeParse(schema, data)
+  if (!result.success) throw new ProxyError('Unexpected proxy response. Check the console and API versions.')
+  return result.output
+}
+
+export type Session = Awaited<ReturnType<typeof connect>>
+export type Send = { key: string; message: wire.Message }
+export type Feature = 'receipts' | 'tasks' | 'knowledge' | 'contexts' | 'bootstrap' | 'library'
+  | 'experts' | 'model_controls' | 'pinned_references' | 'audit' | 'claim'
+export type Action<T> = {
+  key: string
+  execute: () => Promise<T>
+  check: () => Promise<'committed' | 'unknown'>
+}
+type ActionOptions = {
+  method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  body?: unknown
+  ifMatch?: string
+  owner?: boolean
+  target?: string
+  claim?: { task_id: string; item_id: string }
+  key?: string
+}
+
+function write(key: string, body: unknown, method = 'POST', ifMatch?: string): RequestInit {
+  if (!wire.validIdentifier(key)) throw new ProxyError('Invalid operation key.', 400)
+  const headers = new Headers({ 'Idempotency-Key': key })
+  if (body !== undefined) headers.set('Content-Type', 'application/json')
+  if (ifMatch !== undefined) headers.set('If-Match', ifMatch)
+  return { method, headers, body: JSON.stringify(body) }
+}
+
+export async function connect(token: string, lifetime: AbortSignal, denied: () => void,
+  transport: (path: string, init: RequestInit) => Promise<Response> = fetch, supportOnly = false) {
+  let owner: { proof: string; active: AbortController } | undefined
+  function setOwner(proof?: string) {
+    if (proof !== undefined && (proof === token || !/^[\x21-\x7e]+$/.test(proof))) {
+      throw new ProxyError('Use a separate Owner login without the “Bearer” prefix.', 400)
+    }
+    owner?.active.abort()
+    owner = proof && !lifetime.aborted ? { proof, active: new AbortController() } : undefined
+  }
+  lifetime.addEventListener('abort', () => setOwner(), { once: true })
+
+  async function request(path: string, init: RequestInit = {}, needsOwner = false) {
+    const headers = new Headers(init.headers)
+    headers.set('Accept', path === '/events' ? 'text/event-stream' : 'application/json')
+    if (path !== '/capabilities') headers.set('Authorization', `Bearer ${token}`)
+    const signals = [lifetime, init.signal ?? AbortSignal.timeout(timeoutMs)]
+    if (needsOwner) {
+      if (!owner) throw new ProxyError('Attach an Owner login for this action.', 403)
+      signals.push(owner.active.signal)
+      headers.set('X-Owner-Authorization', `Bearer ${owner.proof}`)
+    }
+    const signal = AbortSignal.any(signals)
+    signal.throwIfAborted()
+    const response = await transport(path === mockPath ? mockPath : `/ant/v1${path}`, {
+      ...init, headers, signal, mode: 'same-origin', credentials: 'omit',
+      redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+    })
+    signal.throwIfAborted()
+    if (!response.ok) {
+      // An object or an optional service may be forbidden while the session is still valid.
+      if (response.status === 401 || (response.status === 403 && path === '/me/groups')) denied()
+      const error = v.safeParse(wire.failure, await response.json().catch(() => null))
+      throw new ProxyError(error.success && !error.output.safe_message.includes(token)
+        && !(owner && error.output.safe_message.includes(owner.proof))
+        ? `${error.output.safe_message} Request: ${error.output.request_id}`
+        : `The proxy returned HTTP ${response.status}.`, response.status)
+    }
+    return response
+  }
+
+  async function json<S extends v.GenericSchema>(
+    path: string, schema: S, init?: RequestInit, needsOwner = false, status = 200,
+  ) {
+    const ownerSignal = needsOwner ? owner?.active.signal : undefined
+    const response = await request(path, init, needsOwner)
+    if (response.status !== status) throw new ProxyError('Unexpected response status.')
+    const data: unknown = await response.json()
+    lifetime.throwIfAborted()
+    ownerSignal?.throwIfAborted()
+    return decode(schema, data)
+  }
+
+  const caps = await json('/capabilities', wire.capabilities)
+  if (pkg.version.localeCompare(caps.min_client_version, 'en', { numeric: true }) < 0) {
+    throw new ProxyError(`Update the console to ${caps.min_client_version} or later.`)
+  }
+  const { groups, memberships } = await json('/me/groups', wire.groups)
+  if (memberships !== undefined) throw new ProxyError('Use an Agent session token, not an Owner login.')
+  const binding = groups[0]
+  if (!binding || groups.length !== 1) throw new ProxyError('Use a test session bound to exactly one group.')
+  const groupId = binding.group_id
+  const group = `/groups/${encodeURIComponent(groupId)}`
+  // /me/groups has no desk flag. Restrict the known fixture and let other
+  // deployments opt into this narrower UI. The proxy verifies its own registry.
+  const support = supportOnly || groupId === 'fde-support'
+  const has = (feature: string) => (feature === 'experts' ? support : !support) && caps.features.includes(feature)
+  const canGroup = has('group_messages') && has('resolve')
+  const canTask = has('task_messages') && has('resolve')
+  const canSend = has('direct_messages') && has('resolve')
+
+  function scoped(feature: Feature, path: string, needsOwner = false) {
+    if (!has(feature)) throw new ProxyError('This feature is not available. Check the group and proxy version.', 403)
+    if (path.startsWith('me/')) {
+      if (feature !== 'library' || !needsOwner || !/^me\/memories(?:(?:\/|\?after=)[\da-f-]{36})?$/i.test(path)) {
+        throw new ProxyError('Invalid personal request.', 400)
+      }
+      return `/${path}`
+    }
+    return `${group}/${path}`
+  }
+
+  // Freeze the body and preconditions at the first intent. A lookup never replays the write.
+  function prepare<S extends v.GenericSchema>(
+    feature: Feature, action: string, path: string, schema: S, options: ActionOptions = {},
+  ): Action<v.InferOutput<S>> {
+    const key = options.key ?? crypto.randomUUID()
+    const init = write(key, options.body, options.method, options.ifMatch)
+    const lookup = options.claim
+      ? { operation: 'claim_item', group_id: groupId, ...options.claim }
+      : { operation: 'action', group_id: groupId, action, target: options.target ?? decodeURIComponent(path) }
+    return {
+      key,
+      execute: async () => json(scoped(feature, path, options.owner), schema, init, options.owner),
+      async check() {
+        if (!has('resolve')) throw new ProxyError('Operation lookup is unavailable. Verify the current state.', 403)
+        return (await json('/operations/resolve', wire.lookup, write(key, lookup))).status
+      },
+    }
+  }
+
+  // Unknown is not a rejection. Keep the original operation locked in the composer.
+  async function resolve(key: string) {
+    try {
+      const result = await json('/operations/resolve', wire.resolution,
+        write(key, { operation: 'send_message', group_id: groupId }))
+      return result.status === 'committed' ? result.result : null
+    } catch {
+      lifetime.throwIfAborted()
+      return null
+    }
+  }
+
+  return {
+    binding, lifetime, resolve, canGroup, canTask, canSend, support, has, setOwner, prepare,
+    canRead: has('inbox'),
+    canStream: has('events') && caps.event_schema_versions.includes(1),
+
+    async identity() {
+      if (support) throw new ProxyError('Only the support directory is available in this group.', 403)
+      const id = await json('/me/session', wire.identity)
+      if (id.agent_id !== binding.agent_id || id.group_id !== groupId || id.membership_epoch !== binding.membership_epoch) {
+        throw new ProxyError('Session binding changed. Reconnect to continue.', 403)
+      }
+      return id
+    },
+    async get<S extends v.GenericSchema>(feature: Feature, path: string, schema: S, needsOwner = false) {
+      return json(scoped(feature, path, needsOwner), schema, undefined, needsOwner)
+    },
+    async query<S extends v.GenericSchema>(feature: Feature, path: string, schema: S, body: unknown) {
+      return json(scoped(feature, path), schema, write(crypto.randomUUID(), body))
+    },
+    // A model request has no operation lookup and must never use the
+    // collaboration retry dialog. The demo cannot send user-supplied content.
+    async sendMockSample(capture: 'off' | 'trace' | 'trace_context') {
+      if (!has('model_controls')) throw new ProxyError('Model controls unavailable.', 403)
+      const body = {
+        model: 'openai-mock', messages: [{ role: 'user', content: mockPrompt }],
+        stream: false, max_tokens: 32, capture,
+        context: capture === 'trace_context' ? { excerpt: 'window_ms=60000' } : undefined,
+      }
+      const result = await json(mockPath, v.object({
+        id: wire.uuid, model: v.literal('openai-mock'), object: v.literal('chat.completion'),
+      }), write(crypto.randomUUID(), body), true)
+      return result.id
+    },
+    async members() {
+      if (support) throw new ProxyError('Only the support directory is available in this group.', 403)
+      const { members } = await json(`${group}/members`, wire.members)
+      return members.map(member => member.agent_id).filter(id => id !== binding.agent_id)
+    },
+
+    // Revalidate the full sandbox view on refresh. Never splice two views together.
+    async inbox(filter: { pending?: boolean; task_id?: string } = {}) {
+      if (!has('inbox') || ((filter.pending || filter.task_id) && !has('receipts'))) {
+        throw new ProxyError('This inbox view is not available.', 403)
+      }
+      if (filter.task_id && !wire.validIdentifier(filter.task_id)) throw new ProxyError('Invalid task ID.', 400)
+      const params = new URLSearchParams()
+      if (filter.pending) params.set('pending', 'true')
+      if (filter.task_id) params.set('task_id', filter.task_id)
+      const rows = new Map<string, wire.Delivery>()
+      const cursors = new Set<string>()
+      let view: string | undefined
+      let after: string | null = null
+      do {
+        if (after) params.set('after', after)
+        const path = `${group}/inbox${params.size ? `?${params}` : ''}`
+        const page = await json(path, wire.inbox)
+        if ((view && page.view_id !== view) || (page.next_cursor && cursors.has(page.next_cursor))) {
+          throw new ProxyError('The inbox changed during refresh. Refresh again.')
+        }
+        view = page.view_id
+        for (const row of page.deliveries) {
+          if ((filter.task_id && filter.task_id !== row.task_id) ||
+              (filter.pending && (!row.state || row.state === 'done' || row.state === 'declined'))) {
+            throw new ProxyError('The proxy returned a different inbox scope. Refresh and check the proxy version.')
+          }
+          rows.set(row.delivery_id, row)
+        }
+        after = page.next_cursor
+        if (after) cursors.add(after)
+      } while (after)
+      return [...rows.values()].sort((a, b) => b.seq - a.seq)
+    },
+
+    async send({ key, message }: Send) {
+      const body = decode(wire.message, message)
+      // Never approximate a missing broadcast feature with separate sends.
+      const { target, task_id, thread_id } = body
+      const refs = (body.asset_refs?.length ?? 0) + (body.context_refs?.length ?? 0)
+      if (!canSend || refs > 16 || (refs && !has('pinned_references')) ||
+          (body.context_refs?.length && !task_id && target.kind !== 'task') ||
+          (target.kind === 'group' && (!canGroup || target.id !== groupId || task_id != null)) ||
+          (target.kind === 'task' && (!canTask || (task_id != null && target.id !== task_id))) ||
+          (task_id && !canTask) || (thread_id && !has('message_threads'))) {
+        throw new ProxyError('This audience or thread is not available in this session.')
+      }
+      try {
+        return await json(`${group}/messages`, wire.accepted, write(key, body), false, 201)
+      } catch (error) {
+        lifetime.throwIfAborted()
+        if (!uncertain(error)) throw error
+        return resolve(key)
+      }
+    },
+
+    async events(stop: AbortSignal, lastId: string | undefined, ready: () => void, notify: (id: string) => void) {
+      if (!has('events') || !caps.event_schema_versions.includes(1)) {
+        throw new ProxyError('Event stream not supported for this session.', 403)
+      }
+      // Bound the handshake, not the lifetime of a healthy quiet stream.
+      const deadline = new AbortController()
+      const timer = setTimeout(() => deadline.abort(), timeoutMs)
+      const signal = AbortSignal.any([lifetime, stop, deadline.signal])
+      const response = await request('/events', {
+        signal, headers: lastId ? { 'Last-Event-ID': lastId } : {},
+      }).finally(() => clearTimeout(timer))
+      const mime = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()
+      if (!response.body || mime !== 'text/event-stream') {
+        await response.body?.cancel()
+        throw new ProxyError('Event stream unavailable.')
+      }
+      const reader = response.body.pipeThrough(new TextDecoderStream(), { signal })
+        .pipeThrough(new EventSourceParserStream({
+          onError: 'terminate', maxBufferSize: 8192,
+          onComment(comment) {
+            // After the stream starts this control replaces HTTP 410.
+            if (comment === 'resync_required') throw new ProxyError('Refresh the current view.', 410)
+          },
+        }))
+        .getReader()
+      ready()
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done || signal.aborted) return
+          const event = decode(wire.hint, JSON.parse(value.data))
+          if (event.event_id !== value.id) throw new ProxyError('Invalid event ID.')
+          notify(event.event_id)
+        }
+      } finally {
+        await reader.cancel()
+      }
+    },
+  }
+}
