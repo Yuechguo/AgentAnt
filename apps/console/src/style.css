@@ -212,8 +212,42 @@ dialog::backdrop { background: #102d285e; }
 .review { margin-top: 1rem; white-space: pre-wrap; }
 dialog .actions { justify-content: flex-end; }
 
+.observation { font-variant-numeric: tabular-nums; }
+.observation .sync { padding-block: .75rem; }
+.observation .check { cursor: pointer; }
+.observation .kind.attention { color: #775009; background: #fff2d5; }
+.observation .kind.negative { color: #963426; background: #fff0ed; }
+.observation .kind.quiet { color: var(--muted); background: #eef2f0; }
+.observation .columns { margin-bottom: 0; }
+.observation .columns > *, .observation small > * { min-width: 0; }
+.observation dl { margin-block: .9rem; gap: .4rem; }
+.observation dd code, .observation details code { display: block; }
+.observation details code { color: var(--ink); margin-top: .75rem; }
+.observations { align-items: stretch; margin-top: 1rem; }
+.observations .tile { margin-top: 0; }
+.observations .subpanel { padding-top: .6rem; }
+.registry-query fieldset { grid-template-columns: 1.5fr 1fr auto auto; align-items: end; }
+.registry-query button { min-height: 3rem; }
+.run-summary { margin-top: 1rem; }
+.run-steps { overflow: visible; max-height: none; }
+.run-steps dl { margin-bottom: 0; }
+.run-history { margin-top: .85rem; padding-left: 1.3rem; }
+.run-history li { position: relative; padding: .8rem .3rem .8rem 0; }
+.run-history li::before {
+  content: ''; position: absolute; left: -1.1rem; top: 1.25rem;
+  width: .5rem; height: .5rem; border-radius: 50%; background: var(--green);
+}
+.run-history li:not(:last-child)::after {
+  content: ''; position: absolute; left: -.88rem; top: 1.95rem;
+  height: calc(100% - .9rem); border-left: 1px solid #b4cac0;
+}
+.gauge { display: flex; align-items: center; gap: .8rem; font-size: .88rem; }
+div.gauge { margin-block: .65rem; }
+.gauge :is(progress, meter) { flex: 1; width: 0; min-width: 0; height: .8rem; }
+
 @media (max-width: 800px) {
   .columns, .split, .proof { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .registry-query fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel, .login .panel { padding: 1.35rem; }
   .identity { margin: 1.4rem 0; gap: .6rem; }
   .identity span { padding-left: .65rem; }
@@ -229,6 +263,7 @@ dialog .actions { justify-content: flex-end; }
 }
 @media (max-width: 420px) {
   .panel { padding: 1rem; }
+  .registry-query fieldset { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .wrap { width: 94%; }
   .identity .owner { margin-left: 0; }
   .actions button, .pills button, nav button { min-height: 40px; }

@@ -8,8 +8,10 @@ mod library;
 mod limits;
 mod models;
 mod receipts;
+mod registry;
 pub(crate) mod sse;
 mod tasks;
+mod workflows;
 
 use ant_application::identity::{IdentityStore, key_hash};
 use ant_application::reads::Queries;
@@ -42,7 +44,7 @@ struct App {
 
 pub fn router(db: Database, drain: watch::Receiver<bool>) -> Router {
     let app = App {
-        streams: sse::Subscriptions::new(db.wakeups(), drain),
+        streams: sse::Subscriptions::new(db.clone(), drain),
         db,
     };
     let api = Router::new()
@@ -54,6 +56,8 @@ pub fn router(db: Database, drain: watch::Receiver<bool>) -> Router {
         .merge(contexts::routes())
         .merge(tasks::routes())
         .merge(library::routes())
+        .merge(registry::routes())
+        .merge(workflows::routes())
         .merge(experts::routes())
         .merge(models::routes())
         .route("/groups/{g}/members", get(members))
@@ -233,7 +237,7 @@ async fn capabilities() -> Json<Value> {
         "features": ["direct_messages", "inbox", "claim", "resolve", "events", "identity",
                      "group_messages", "task_messages", "message_threads",
                      "receipts","tasks","knowledge","contexts","bootstrap","library",
-                     "experts","model_controls","pinned_references","audit"]
+                     "experts","model_controls","pinned_references","audit","registry","workflows"]
     }))
 }
 

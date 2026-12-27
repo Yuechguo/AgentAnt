@@ -3,6 +3,7 @@ use ant_application::{Error, Hash, SessionKey, identity::key_hash};
 use ant_postgres::{
     Database,
     flow::{Flow, Scope},
+    workflows::Runtime,
 };
 use axum::{
     Json, Router,
@@ -22,6 +23,7 @@ pub(super) struct Call {
     pub if_match: Option<String>,
     key: Option<Hash>,
     owner: Option<SessionKey>,
+    workload: bool,
 }
 
 impl FromRequestParts<App> for Call {
@@ -56,6 +58,8 @@ impl FromRequestParts<App> for Call {
             session,
             key,
             owner,
+            workload: single_header(h, "authorization")
+                .is_some_and(|v| v.starts_with("Bearer aart_")),
             if_match: optional("if-match")?.map(str::to_owned),
             request_id: *parts.extensions.get::<Uuid>().ok_or(Error::Unavailable)?,
         })
@@ -78,6 +82,19 @@ impl Call {
 
     pub async fn open(&self, group: &str) -> ResponseResult<Flow> {
         self.scope(Scope::Group(group)).await
+    }
+
+    pub async fn runtime(&self, group: &str, service: Uuid) -> ResponseResult<Runtime> {
+        if self.workload {
+            if self.owner.is_some() {
+                return Err(Error::Forbidden.into());
+            }
+            return Ok(self
+                .db
+                .delegated_runtime(&self.session, group, service, self.request_id, self.key)
+                .await?);
+        }
+        Ok(Runtime::session(self.open(group).await?, service).await?)
     }
 
     pub async fn open_support(&self, group: &str) -> ResponseResult<Flow> {

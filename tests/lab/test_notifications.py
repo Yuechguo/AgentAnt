@@ -1,14 +1,18 @@
 """D30: real loopback processes, synthetic outbox rows, disposable PostgreSQL only."""
 
+import base64
+import hashlib
 from http.client import HTTPConnection, IncompleteRead
 import json
+import select
 import signal
 import socket
+import subprocess
 import time
 import unittest
 import uuid
 
-from sandbox import disposable
+from sandbox import DB, disposable, stop_process
 
 
 LISTENERS = """
@@ -33,22 +37,38 @@ class Notifications(unittest.TestCase):
             time.sleep(0.05)
         self.fail(reason)
 
+    def probe(self, statement):
+        """Hold a disposable listener or lock until the test sends the final command."""
+        proc = subprocess.Popen(
+            ["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", self.lab.root, "-p", "5432",
+             "-U", "lab_admin", "-d", DB, "-c", statement, "-f", "-"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env={**self.lab.env, "PGAPPNAME": "notification-probe"},
+        )
+        self.addCleanup(stop_process, proc)
+        self.addCleanup(proc.stdin.close)
+        self.wait_for(lambda: self.sql("""
+            SELECT count(*) FROM pg_stat_activity WHERE application_name='notification-probe'
+              AND query<>'' AND state IN ('idle','idle in transaction')
+        """) == "1", "PostgreSQL probe not ready")
+        return proc
+
     @staticmethod
-    def batch(count, *, hinted=False, version=1):
+    def batch(count, *, hinted=False, version=1, workspace="lab", epoch=1):
         # Same locked counter as the business writer, but deliberately reverse
         # both insertion and wake-up order. No deliveries or receipts to mutate.
         marker = "now()" if hinted else "NULL"
         return f"""
             WITH head AS (
                 INSERT INTO inbox_heads (workspace_id,group_id,agent_id,membership_epoch,last_position)
-                VALUES ('lab','pd-routing','cache-b',1,{count})
+                VALUES ('{workspace}','pd-routing','cache-b',{epoch},{count})
                 ON CONFLICT (workspace_id,group_id,agent_id,membership_epoch)
                 DO UPDATE SET last_position=inbox_heads.last_position+EXCLUDED.last_position
                 RETURNING last_position
             )
             INSERT INTO event_outbox (workspace_id,group_id,agent_id,membership_epoch,position,
                                      kind,request_id,created_at,hinted_at,schema_version)
-            SELECT 'lab','pd-routing','cache-b',1,n,
+            SELECT '{workspace}','pd-routing','cache-b',{epoch},n,
                    CASE WHEN n%2=1 THEN 'inbox.updated' ELSE 'item.claimed' END,
                    gen_random_uuid(),now()-n*interval '1 millisecond',{marker},{version}
             FROM head, generate_series(last_position-{count}+1,last_position) n
@@ -98,6 +118,58 @@ class Notifications(unittest.TestCase):
         self.assertRegex(stream.readline(), rb"^retry: [1-9]\d*\n$")
         self.assertEqual(stream.readline(), b"\n")
         self.assertEqual(stream.read(), b"")
+
+    def test_worker_publishes_one_opaque_tag_per_pending_binding_epoch(self):
+        tap = self.probe("LISTEN ant_wakeup")
+        self.sql(self.batch(3) + self.batch(2, workspace="other") + """
+            UPDATE group_agents SET active=false
+             WHERE workspace_id='lab' AND group_id='pd-routing' AND agent_id='cache-b';
+            INSERT INTO group_agents(workspace_id,group_id,agent_id,membership_epoch,owner_id)
+            VALUES ('lab','pd-routing','cache-b',2,'user-b');
+        """ + self.batch(1, epoch=2) + self.batch(1, epoch=2, hinted=True))
+        self.assertEqual(self.sql("""
+            SET ROLE ant_worker;
+            SELECT string_agg(column_name,',' ORDER BY ordinal_position)
+              FROM information_schema.columns WHERE table_name='pending_wakeups';
+            SELECT count(*),count(DISTINCT route),min(octet_length(route)) FROM pending_wakeups;
+            SELECT has_column_privilege('group_agents','view_id','SELECT'),
+                   has_column_privilege('event_outbox','membership_epoch','SELECT'),
+                   has_column_privilege('event_outbox','kind','SELECT'),
+                   has_column_privilege('event_outbox','request_id','SELECT'),
+                   has_column_privilege('event_outbox','protected_message','SELECT');
+        """), "event_id,route\n6|3|32\nf|f|f|f|f")
+        views = self.sql("""
+            SELECT view_id FROM group_agents WHERE group_id='pd-routing' AND agent_id='cache-b'
+        """).splitlines()
+        tags = sorted(hashlib.sha256(b"ant-wakeup-v1:" + uuid.UUID(v).bytes).digest() for v in views)
+        expected = "v1:" + base64.b64encode(b"".join(tags)).decode("ascii")
+        self.lab.worker()
+        self.wait_for(lambda: self.sql(PENDING) == "0", "worker did not publish")
+        output, _ = tap.communicate("SELECT 1;\n", timeout=5)
+        self.assertEqual(tap.returncode, 0)
+        self.assertEqual(output.count('Asynchronous notification "ant_wakeup"'), 1)
+        self.assertIn(f'with payload "{expected}"', output)
+        self.assertEqual(self.sql("SELECT count(*) FROM pending_wakeups"), "0")
+
+    def test_only_targeted_streams_catch_up_before_legacy_broadcast(self):
+        self.wait_for(lambda: self.sql("SELECT count(*) " + LISTENERS) == "1", "LISTEN missing")
+        self.lab.session("tablet", "cache-b")
+        self.lab.worker()
+        self.wait_for(lambda: self.sql("""
+            SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename='ant_worker' AND state='idle')
+        """) == "t", "worker not ready")
+        a, b = self.subscribe(), self.subscribe(actor="tablet")
+        unrelated = self.subscribe(actor="other-workspace")
+        # Leave a readable but already hinted row in another workspace with
+        # the same agent name. A broadcast (including on malformed input)
+        # would expose the extra read before the 2 s reconciliation timer.
+        self.sql("BEGIN;" + self.batch(1) + self.batch(1, workspace="other", hinted=True) +
+                 "NOTIFY ant_wakeup, 'v1:malformed'; COMMIT;")
+        first = self.hint(a, 1)
+        self.assertEqual(self.hint(b, 1), first)
+        self.assertFalse(select.select([unrelated], [], [], 0.2)[0])
+        self.sql("NOTIFY ant_wakeup")
+        self.assertNotEqual(self.hint(unrelated, 1), first)
 
     def test_live_subscribers_survive_lost_listen_worker_pause_and_restart(self):
         _, other = self.lab.proxy()
@@ -218,6 +290,27 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.proxy.wait(timeout=5), 0)
         for stream in streams:
             self.control_then_eof(stream, b"draining")
+
+    def test_more_streams_do_not_expand_the_database_read_budget(self):
+        self.proxy.terminate()
+        self.assertEqual(self.proxy.wait(timeout=5), 0)
+        _, port = self.lab.proxy(AGENTANT_SSE_MAX_STREAMS="256")
+        streams = [self.subscribe(port) for _ in range(256)]
+        self.assertIsNotNone(self.subscribe(port, status=503).getheader("Retry-After"))
+        self.assertEqual(self.sql("SELECT count(*) " + LISTENERS), "1")
+        # Force all readers to wait on the same authorization lock. At most
+        # three should reach PG; the other streams must wait outside the pool.
+        lock = self.probe("""BEGIN; SELECT FROM collaboration_groups
+                             WHERE workspace_id='lab' AND group_id='pd-routing' FOR UPDATE""")
+        self.sql(self.batch(1, hinted=True) + "NOTIFY ant_wakeup")
+        blocked = """SELECT count(*) FROM pg_stat_activity WHERE usename='ant_proxy'
+                       AND state='active' AND wait_event_type='Lock'"""
+        self.wait_for(lambda: int(self.sql(blocked)) >= 3, "SSE readers did not reach the lock")
+        self.assertEqual(self.sql(blocked), "3")
+        lock.communicate("COMMIT;\n", timeout=5)
+        self.assertEqual(lock.returncode, 0)
+        self.assertEqual(len({self.hint(stream, 1) for stream in streams}), 1)
+        self.assertLessEqual(int(self.sql("SELECT count(*) FROM pg_stat_activity WHERE usename='ant_proxy'")), 8)
 
     def test_slow_transport_ends_without_pinning_another_reader(self):
         # More than a loopback send buffer. All rows are already hinted; no

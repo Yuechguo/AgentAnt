@@ -1,6 +1,6 @@
-use super::{Database, db_error};
+use super::{Database, Tx, db_error, signals};
 use ant_application::reads::{Delivery, Hint, Inbox, Member, Queries, VerifiedView};
-use ant_application::{Error, Result, SessionKey, Target};
+use ant_application::{Error, Hash, Result, SessionKey, Target};
 use async_trait::async_trait;
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -125,7 +125,27 @@ impl Queries for Database {
     }
 
     async fn events(&self, session: &SessionKey, after: Option<Uuid>) -> Result<Vec<Hint>> {
-        let (mut tx, view) = self.authenticated(session).await?;
+        let (tx, view) = self.authenticated(session).await?;
+        Self::event_page(tx, view, after).await
+    }
+}
+
+impl Database {
+    /// Install the local watch after authenticating the binding, but before
+    /// taking the READ COMMITTED snapshot of the replay page. A racing commit
+    /// is then either visible in the page or covered by the watch (or both).
+    pub async fn subscribe_events<T: Send>(
+        &self,
+        session: &SessionKey,
+        after: Option<Uuid>,
+        subscribe: impl FnOnce(Hash) -> T + Send,
+    ) -> Result<(T, Vec<Hint>)> {
+        let (tx, view) = self.authenticated(session).await?;
+        let watch = subscribe(signals::route(view.subject.view_id));
+        Ok((watch, Self::event_page(tx, view, after).await?))
+    }
+
+    async fn event_page(mut tx: Tx, view: VerifiedView, after: Option<Uuid>) -> Result<Vec<Hint>> {
         let a = view.subject;
         let start: i64 = if let Some(cursor) = after {
             sqlx::query_scalar(

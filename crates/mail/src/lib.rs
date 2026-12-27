@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
-/// An oversized audience is rejected as a unit, never split or truncated.
-pub const MAX_RECIPIENTS: usize = 100;
+/// Absolute bound for one immutable audience, including receipt reads and
+/// replay after an operator has reduced the limit for *new* sends.
+pub const MAX_RECIPIENTS: usize = 1024;
+const DEFAULT_RECIPIENTS: usize = 100;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -104,6 +106,15 @@ pub struct Parent<'a> {
 }
 
 impl SendMessage {
+    /// A server policy, not a wire field or part of the idempotency digest.
+    /// Invalid overrides must never opt an installation into larger sends.
+    pub fn recipient_limit(configured: Option<usize>) -> usize {
+        match configured {
+            Some(n @ 1..=MAX_RECIPIENTS) => n,
+            _ => DEFAULT_RECIPIENTS,
+        }
+    }
+
     /// Fold a redundant task ID into the target before hashing the intent.
     /// A task tag on an agent target restricts access; it never adds readers.
     pub fn normalize(&mut self) -> bool {
@@ -187,6 +198,22 @@ impl DeliveryState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bounded_operator_override_can_raise_the_send_limit() {
+        assert_eq!(SendMessage::recipient_limit(None), 100);
+        for n in [1, 100, 256, 1024] {
+            assert_eq!(SendMessage::recipient_limit(Some(n)), n);
+        }
+        for n in [0, 1025, usize::MAX] {
+            assert_eq!(SendMessage::recipient_limit(Some(n)), 100);
+        }
+        let forged = serde_json::json!({
+            "target": {"kind": "group", "id": "g"}, "type": "info", "body": "hello",
+            "recipient_limit": 1024
+        });
+        assert!(serde_json::from_value::<SendMessage>(forged).is_err());
+    }
 
     #[test]
     fn mail_is_not_a_control_channel() {

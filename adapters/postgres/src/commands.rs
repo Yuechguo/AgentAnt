@@ -7,7 +7,9 @@ use ant_application::{
 };
 use ant_tasks::{Item, State};
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, types::Json};
+use uuid::Uuid;
 
 // Lock order: group -> current session and grants -> command key -> business
 // row -> recipient counters. Dropping this object rolls back the whole use case.
@@ -15,6 +17,45 @@ pub struct Write {
     tx: Tx,
     actor: Principal,
     key: CommandKey,
+}
+
+/// Native workflow mail is part of the surrounding authorized operation.
+/// Reuse the same thread locks, pins, counters and outbox as normal sends;
+/// the enclosing action receipt, not an independently committed HTTP request,
+/// owns retries. No public key can contain this namespace separator.
+pub(crate) async fn protocol_mail(
+    tx: Tx,
+    actor: &Principal,
+    nonce: Uuid,
+    mut message: SendMessage,
+) -> Result<(Tx, Uuid)> {
+    if !message.normalize() || message.target.direct_recipient().is_none() {
+        return Err(Error::Invalid);
+    }
+    let key = CommandKey {
+        operation: Operation::SendMessage {
+            group_id: actor.group_id.clone(),
+        },
+        key_hash: Sha256::new()
+            .chain_update(b"workflow\0")
+            .chain_update(nonce.as_bytes())
+            .finalize()
+            .into(),
+        request_id: nonce,
+    };
+    let mut write = Write {
+        tx,
+        actor: actor.clone(),
+        key,
+    };
+    let change = write.deliver(&message).await?;
+    let Receipt::Accepted { message_id, .. } = change.receipt else {
+        return Err(Error::Unavailable);
+    };
+    if change.expected_events != 1 || write.mail_events(message_id).await? != 1 {
+        return Err(Error::Unavailable);
+    }
+    Ok((write.tx, message_id))
 }
 
 #[async_trait]

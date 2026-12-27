@@ -41,7 +41,7 @@ endif
         test-compat-binaries test-notification-latency test-mixed-load test-restore \
         test-application-failover test-agent-clients test-rollout test-model-compare \
         test-extensions test-drivers local-drill sandbox-knowledge sandbox-support sandbox-model \
-        check-docs package-lab test-package-lab test-install
+        check-docs package-lab test-package-lab test-install test-workflows test-fde-weekly
 
 check: lint contracts check-docs test-rust console-test test-fixtures test-drivers test-rollout test-integration release
 
@@ -117,6 +117,13 @@ test-d03: contracts build console-test console-build
 
 test-handoff: contracts build console-build
 	$(LAB) -k test_handoff -k test_cli_workflow -k test_tasks
+
+test-workflows: contracts build console-deps
+	cargo test --locked -p ant-application -p ant-client -p ant-cli -p ant-postgres -p ant-proxy
+	$(LAB) -k test_registry. -k test_workflows. -k test_native_fde. -k test_runtime_cli. -k test_federation.
+
+test-fde-weekly: contracts build console-deps
+	$(LAB) -k test_native_fde.
 
 test-delivery: test-mail-reconcile
 	$(LAB) -k test_mail -k test_receipts

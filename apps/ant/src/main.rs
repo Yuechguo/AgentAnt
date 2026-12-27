@@ -1,11 +1,14 @@
 mod bell;
 mod discovery;
 mod extensions;
+mod fde;
 mod identity;
 mod install;
 mod local_memory;
 mod mail;
 mod mcp;
+mod native;
+mod runtime;
 mod store;
 mod workflow;
 
@@ -42,8 +45,8 @@ impl From<Error> for CliError {
 #[command(
     name = "agentant",
     version,
-    about = "Non-interactive client for an isolated AgentAnt prototype",
-    after_help = "Loopback lab only. Use login, init, status, resume. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
+    about = "Non-interactive AgentAnt collaboration client",
+    after_help = "Use login, init, status, resume. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
 )]
 struct Cli {
     /// Emit JSON (always enabled).
@@ -83,6 +86,14 @@ enum Command {
     Workflow(workflow::Workflow),
     #[command(flatten)]
     Extensions(extensions::Extensions),
+    #[command(flatten)]
+    Native(native::Native),
+    /// Service-bound request handling, supervised execution and delegation.
+    #[command(subcommand)]
+    Runtime(runtime::Runtime),
+    /// Field engineering weekly report workflow.
+    #[command(subcommand)]
+    Fde(fde::Fde),
     /// Read-only JSON-RPC tools over stdio, bound to exactly one Agent session.
     Mcp,
     /// Local antbell adapter. Notifications only; no auto-answer or task execution.
@@ -201,6 +212,9 @@ async fn run(cli: Cli) -> CliResult<u8> {
         Command::Mail(command) => return command.run(&ctx).await,
         Command::Workflow(command) => return command.run(&ctx.bound(None).await?).await,
         Command::Extensions(command) => return command.run(&ctx.bound(None).await?).await,
+        Command::Native(command) => return command.run(&ctx.bound(None).await?).await,
+        Command::Runtime(command) => return command.run(&ctx).await,
+        Command::Fde(command) => return command.run(&ctx.bound(None).await?).await,
         Command::Bell(command) => return command.run(&ctx).await,
         Command::Mcp => return mcp::serve(&ctx.bound(None).await?).await,
         Command::Groups if ctx.owner_scope() => emit(&ctx.owner_client()?.owner_groups().await?),
@@ -395,6 +409,9 @@ mod tests {
             "ant send g b info --input - --key x --ref git-methods/a@r1",
             "ant bell wait --once --poll",
             "ant antbell who",
+            "ant registry list --kind expertise --capability fde.cpm",
+            "ant workflow start --key batch --input -",
+            "ant trigger list",
             "ant install --runtime cursor",
             "ant local-memory find --export notes --input -",
             "ant mcp",

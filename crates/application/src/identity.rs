@@ -241,10 +241,27 @@ pub struct Groups {
     pub memberships: Option<Vec<Membership>>,
 }
 
+/// Separate from the client-supplied command and its idempotency digest.
+/// The IdP adapter supplies only validated claims, never the access token or
+/// an assertion about which workspace or Owner they should authorize.
+pub enum Credential {
+    Local(SessionKey),
+    Introspected {
+        issuer: String,
+        subject_hash: Hash,
+        expires_at: i64,
+    },
+}
+
 #[async_trait]
 pub trait IdentityStore {
+    async fn apply(&self, credential: &SessionKey, intent: Intent) -> Result<Outcome> {
+        self.apply_as(Credential::Local(credential.clone()), intent)
+            .await
+    }
+
     /// Authenticate, recheck access, mutate and record the receipt in one transaction.
-    async fn apply(&self, credential: &SessionKey, intent: Intent) -> Result<Outcome>;
+    async fn apply_as(&self, credential: Credential, intent: Intent) -> Result<Outcome>;
     async fn lookup_owner(
         &self,
         login: &SessionKey,

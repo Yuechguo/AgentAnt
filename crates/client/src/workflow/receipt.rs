@@ -17,6 +17,12 @@ impl Change<'_> {
         let status = r["status"].as_str().unwrap_or_default();
         let uuid = |k: &str| r[k].as_str().is_some_and(|id| Uuid::parse_str(id).is_ok());
         let same = |k: &str| r[k].as_str().is_some_and(valid_id) && r[k] == input[k];
+        let next_revision = || {
+            input["revision"]
+                .as_u64()
+                .and_then(|n| n.checked_add(1))
+                .is_some_and(|n| r["revision"] == n)
+        };
         let fenced =
             r["item_version"].as_u64().is_some_and(|v| v > 0) && r["assignment_epoch"].is_u64();
         match self {
@@ -150,6 +156,60 @@ impl Change<'_> {
             WithdrawTriage(id) => status == "withdrawn" && r["release_id"] == id,
             ConfigureModel => status == "configured" && r["version"].is_u64(),
             DeleteTrace(id) => status == "deleted" && r["trace_id"] == id,
+            PublishService => uuid("service_id") && status == "published",
+            WithdrawService(id) => r["service_id"] == id && status == "withdrawn",
+            Heartbeat(id) => r["service_id"] == id && status == "recorded",
+            RequestServiceAccess(_) => uuid("request_id") && status == "pending",
+            DecideServiceAccess(id) => {
+                r["request_id"] == id
+                    && matches!(
+                        (input["action"].as_str(), status),
+                        (Some("approve"), "approved")
+                            | (Some("deny"), "denied")
+                            | (Some("revoke"), "revoked")
+                    )
+            }
+            StartWorkflow => {
+                uuid("run_id")
+                    && status == "running"
+                    && r["revision"].as_u64().is_some_and(|r| r > 0)
+            }
+            ControlWorkflow(id) => {
+                r["run_id"] == id
+                    && r["revision"].is_u64()
+                    && matches!(
+                        (input["action"].as_str(), status),
+                        (Some("pause"), "paused")
+                            | (Some("resume"), "running")
+                            | (Some("cancel"), "cancelled")
+                    )
+            }
+            DraftWorkflow(id) => {
+                r["run_id"] == id
+                    && status == "awaiting_approval"
+                    && next_revision()
+                    && r["digest"].as_str().is_some_and(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    })
+            }
+            ApproveWorkflow(id) => {
+                r["run_id"] == id
+                    && status == "published"
+                    && next_revision()
+                    && r["digest"].is_string()
+                    && r["digest"] == input["digest"]
+                    && r["message_ids"].as_array().is_some_and(|ids| {
+                        !ids.is_empty()
+                            && ids
+                                .iter()
+                                .all(|v| v.as_str().is_some_and(|s| Uuid::parse_str(s).is_ok()))
+                    })
+            }
+            CreateTrigger => uuid("trigger_id") && status == "active",
+            StopTrigger(id) => r["trigger_id"] == id && status == "revoked",
+            TriggerEvent(_) => uuid("run_id") && r["revision"].is_u64(),
         }
     }
 }

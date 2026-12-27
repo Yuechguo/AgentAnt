@@ -11,12 +11,12 @@ use uuid::Uuid;
 
 use crate::{
     CliError, CliResult, emit,
-    store::{Profile, Saved, Store, proof},
+    store::{Profile, Saved, Store, input, proof},
 };
 
 #[derive(Args, Default, PartialEq)]
 pub struct Selection {
-    /// Override AGENTANT_URL for this command only.
+    /// Select a server. HTTPS must match AGENTANT_TRUSTED_ORIGIN.
     #[arg(long, global = true)]
     server: Option<String>,
     #[arg(long, global = true)]
@@ -46,10 +46,18 @@ pub struct Selection {
 
 #[derive(Subcommand)]
 pub enum Identity {
-    /// Log in using --device and a private file containing a synthetic proof.
+    /// Exchange a private, single-line credential for a device login.
     Login {
+        /// Synthetic proof for a loopback HTTP lab only.
+        #[arg(
+            long,
+            required_unless_present = "access_token_file",
+            conflicts_with = "access_token_file"
+        )]
+        proof_file: Option<PathBuf>,
+        /// Enterprise IdP access token for a pinned HTTPS service only.
         #[arg(long)]
-        proof_file: PathBuf,
+        access_token_file: Option<PathBuf>,
         #[arg(long)]
         key: Option<String>,
     },
@@ -186,6 +194,29 @@ fn key_or_new(key: Option<String>) -> String {
     key.unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
+fn access_token(path: &Path) -> CliResult<String> {
+    let invalid = Error::InvalidInput("expected one access token in a private file");
+    if path == Path::new("-") {
+        return Err(invalid.into());
+    }
+    let text = input(path)?;
+    let value = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text);
+    let unpadded = value.trim_end_matches('=');
+    if value.starts_with("aart_")
+        || !(32..=4096).contains(&value.len())
+        || unpadded.is_empty()
+        || !unpadded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+    {
+        return Err(invalid.into());
+    }
+    Ok(value.to_owned())
+}
+
 impl Context {
     pub fn new(select: Selection) -> CliResult<Self> {
         let legacy = env::var_os("AGENTANT_TOKEN").is_some();
@@ -209,15 +240,7 @@ impl Context {
                 return Err(Error::InvalidInput("invalid identity selector").into());
             }
         }
-        let base = match &select.server {
-            Some(url) => Client::new(url, None)?,
-            None => Client::from_env()?,
-        };
-        if !base.is_loopback() {
-            return Err(
-                Error::InvalidInput("the isolated client requires a loopback origin").into(),
-            );
-        }
+        let base = Client::from_env_at(select.server.as_deref())?;
         Ok(Self {
             base,
             legacy,
@@ -457,7 +480,12 @@ impl Context {
         Ok(emit(&data))
     }
 
-    async fn login(&self, file: &Path, key: Option<String>) -> CliResult<u8> {
+    async fn login(
+        &self,
+        proof_file: Option<&Path>,
+        access_token_file: Option<&Path>,
+        key: Option<String>,
+    ) -> CliResult<u8> {
         if !self.owner_scope() || self.select.login.is_some() {
             return Err(
                 Error::InvalidInput("login does not accept a login or session selector").into(),
@@ -468,12 +496,23 @@ impl Context {
             .device
             .as_deref()
             .ok_or(Error::InvalidInput("login requires --device"))?;
-        let client = self.base.with_token(&proof(file)?)?;
+        // Decide the trust domain before opening either credential file.
+        let credential = match (self.base.is_https(), proof_file, access_token_file) {
+            (false, Some(path), None) => proof(path)?,
+            (true, None, Some(path)) => access_token(path)?,
+            _ => return Err(Error::InvalidInput(
+                "use --proof-file only for the lab or --access-token-file only for trusted HTTPS",
+            )
+            .into()),
+        };
+        let client = self.base.with_token(&credential)?;
         let store = Store::open(&self.base, true)?;
         store.profiles()?; // Refuse an unsafe destination before requesting a grant.
         let receipt = client.login(device, &key_or_new(key)).await?;
         if let LoginReceipt::LoggedIn(g) = &receipt {
-            if !self.matches_login(&g.metadata) {
+            if !self.matches_login(&g.metadata)
+                || g.token().is_some_and(|s| s.contains(&credential))
+            {
                 return Err(Error::Authentication.into());
             }
             store.login(g)?;
@@ -491,7 +530,15 @@ impl Context {
 
     pub async fn run(mut self, command: Identity) -> CliResult<u8> {
         let receipt = match command {
-            Identity::Login { proof_file, key } => return self.login(&proof_file, key).await,
+            Identity::Login {
+                proof_file,
+                access_token_file,
+                key,
+            } => {
+                return self
+                    .login(proof_file.as_deref(), access_token_file.as_deref(), key)
+                    .await;
+            }
             Identity::Init { key } => return self.init(key).await,
             Identity::Logout { key } => {
                 let (client, login, store) = self.owner()?;

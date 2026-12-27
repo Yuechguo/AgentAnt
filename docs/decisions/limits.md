@@ -6,9 +6,9 @@
 
 - `mail`：收发、回执、任务、Context 等，单进程 4 个执行位、96 个等待位，最多等 500 ms。默认全组每秒补 2,000 个请求、最多攒 4,000 个、同时在途 12 个；每个 Agent 分别为 1,000、2,000、8。一次群发算一个请求，原有正文和收件人数上限仍生效。数值为 T03 留出突发空间，不是实测吞吐。
 - `knowledge`：来源、检索、资料、个人记忆、审阅及模型设置等，1 个执行位、8 个等待位，最多等 150 ms，handler 最长 4 秒。`control`：身份、操作核对、撤销、取消导入及停止自动处理等，2 个执行位、32 个等待位，最多等 500 ms。各类独立排队，外层统一 8 秒截止。
-- `/ant/v1/events` 不进上述队列或扣短请求额度。沿用 [D30](notifications.md) 每进程 128 条 SSE、每连接 128 帧或 256 KiB 的上限。`/capabilities`、健康检查不收费。`/ingest/v1` 使用独立进程和角色；`/model/v1` 转发不属于这里的短请求，启用时必须单独核算流式并发和连接。
+- `/ant/v1/events` 不进上述队列或扣短请求额度。每进程默认 128 条 SSE，见[定向唤醒与容量设置](targeted-notifications.md)；每连接仍限 128 帧或 256 KiB。`/capabilities`、健康检查不收费。`/ingest/v1` 使用独立进程和角色；`/model/v1` 转发不属于这里的短请求，启用时必须单独核算流式并发和连接。
 
-[准入函数](../../db/migrations/0014_limits.up.sql)用会话摘要关联 `current_sessions` 和 `current_bindings`。设备、路由参数、请求头声明的 Agent 都不能换桶。没有有效 Agent 绑定的 Owner 登录、签发凭证和失效会话不扣组额度，仍由原 handler 判定。准入成功不代表有业务权限，handler 仍须重验。
+[初始准入函数](../../db/migrations/0014_limits.up.sql)用会话摘要关联 `current_sessions` 和 `current_bindings`。[原生工作流迁移](../../db/migrations/0019_workflows.up.sql)将有效服务委托也计入对应组和提供方 Agent 的同一额度，个人设备离线不会重置额度。设备、路由参数、请求头声明的 Agent 都不能换桶。没有有效 Agent 绑定的 Owner 登录、签发凭证和失效会话不扣组额度，仍由原 handler 判定。准入成功不代表有业务权限，handler 仍须重验。
 
 每类按 `(workspace, group)` 和 `(workspace, group, agent, membership_epoch)` 分别计费。数据库时钟连续补充令牌；只锁本组本类一行，锁等待上限 150 ms。两级速率和并发都通过才扣费并插入在途票据。单次 SQL 提交后即归还连接，不持锁收请求体。每次获准尝试都计费，包括重放和后续业务失败；**不**在业务事务中改限额。正常返回时按服务端请求 ID 释放票据；释放失败只告警，取消或进程退出留下的票据在 10 秒后失效，同组同类下次准入时回收。
 

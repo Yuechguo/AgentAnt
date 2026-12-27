@@ -6,7 +6,18 @@ use ant_application::{
     Change, Error, MAX_RECIPIENTS, Parent, Receipt, Result, SendMessage, Target,
 };
 use sqlx::FromRow;
+use std::sync::LazyLock;
 use uuid::Uuid;
+
+static SEND_LIMIT: LazyLock<usize> = LazyLock::new(|| {
+    let configured = std::env::var("AGENTANT_MAIL_MAX_RECIPIENTS").ok();
+    let parsed = configured.as_ref().and_then(|s| s.parse().ok());
+    let limit = SendMessage::recipient_limit(parsed);
+    if configured.is_some() && parsed != Some(limit) {
+        eprintln!("Invalid AGENTANT_MAIL_MAX_RECIPIENTS; using the default");
+    }
+    limit
+});
 
 #[derive(FromRow)]
 struct Thread {
@@ -92,6 +103,14 @@ impl Write {
         direct: Option<&str>,
     ) -> Result<Vec<Member>> {
         let a = &self.actor;
+        // A thread created by a higher-capacity proxy may exceed today's
+        // send limit. Always reauthorize the original audience in full before
+        // exposing either a replay or an over-limit error to this actor.
+        let limit = if thread.is_some() {
+            MAX_RECIPIENTS
+        } else {
+            *SEND_LIMIT
+        };
         let members = sqlx::query_as::<_, Member>(
             r#"WITH task_mail AS MATERIALIZED (
                     SELECT agent_id,membership_epoch,mail_grant_id FROM task_agents
@@ -122,11 +141,11 @@ impl Write {
         .bind(a.membership_epoch)
         // Include the sender and one overflow row. Check task access in SQL
         // before this cutoff so an outsider cannot learn the audience size.
-        .bind((MAX_RECIPIENTS + 2) as i64)
+        .bind((limit + 2) as i64)
         .fetch_all(&mut *self.tx)
         .await
         .map_err(db_error)?;
-        if members.len() > MAX_RECIPIENTS + 1 {
+        if members.len() > limit + 1 {
             return Err(Error::Invalid);
         }
         let expected = if direct.is_some() {
@@ -283,6 +302,9 @@ impl Write {
             .as_ref()
             .map_or_else(|| message.task(), |t| t.task_id.as_deref());
         let members = self.lock_members(thread.as_ref(), task, direct).await?;
+        if members.len() > *SEND_LIMIT + 1 {
+            return Err(Error::Invalid);
+        }
         let thread_id = match thread {
             Some(thread) => thread.thread_id,
             None => self.create_thread(message, &members).await?,

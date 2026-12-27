@@ -1,6 +1,6 @@
 # AgentAnt 本地开发与复测
 
-这是一套**只用于合成数据**的本机实现。它提供 Rust Proxy、通知 Worker、只读 Collector、CLI、React 工作台和一次性 PostgreSQL。可从新组开始，确认计划、认领、离线补收、按版本查证并在空白配置恢复。没有企业登录、外部服务凭据或生产路由。详见[交付记录与待验收项](./ready/implementation.md)。
+默认使用**合成数据**和一次性 PostgreSQL。Rust Proxy、通知 Worker、只读 Collector、CLI 与 React 工作台支持从新组开始协作、离线补收和换机恢复。独立的 [HTTPS 与企业身份接入](./decisions/federation.md)默认关闭，沙箱不会连接公司 IdP 或使用生产路由。详见[交付记录与待验收项](./ready/implementation.md)。
 
 ## 1. 启动
 
@@ -100,6 +100,10 @@ as_agent review-c inbox pd-routing
 
 扩展说明：[逐封回执和受限处理](./decisions/receipts.md) · [定向卡片](./decisions/contexts.md) · [私有记忆与只读 Skill](./decisions/library.md) · [支持组问答](./decisions/experts.md) · [回环模型及私有记录](./decisions/models.md)。沙箱默认不放行 FDE、自动回复或模型；专项用例单独准备隔离身份和授权。
 
+### 原生协作与自动执行
+
+第一次体验可直接运行 `make test-fde-weekly`。想手工跑，请按[两人示例](./decisions/workflows.md)登记、发起、答复、暂存、审阅、发布；完整的 [FDE 周报](./decisions/fde-weekly.md)在普通协作组中运行，和外部 FDE 的只读支持问答不同。工作台查看 **Registry** 和 **Workflows**，提供者按[运行端说明](./decisions/runtime.md)启用有限自动处理或委托，安装 CLI/Skill 本身不会开启执行。旧版请先检查 `agentant capabilities` 中的 `registry` 和 `workflows`，缺少时升级服务端和客户端。
+
 ## 3. 环境
 
 全新检出需自行提供下列工具。当前开发机若已在被 Git 忽略的 `local/` 中安装隔离工具，[Makefile](../Makefile) 会自动使用它们，不改系统配置；这些二进制不会随仓库分发。
@@ -108,7 +112,7 @@ as_agent review-c inbox pd-routing
 - Node.js 24.24.0、pnpm 10.34.10（[前端清单](../apps/console/package.json)）。第一次构建需要能访问获准的 Cargo 和 npm 软件源，依赖分别锁在 `Cargo.lock`、`apps/console/pnpm-lock.yaml`。
 - 安装链路复测使用 Bash、curl 和 GNU coreutils（含 `sha256sum`），只从本轮回环服务下载已构建的客户端。
 - Python ≥ 3.11，检查契约另需 PyYAML 与 jsonschema（须支持 Draft 2020-12）。Ubuntu 24.04 使用 `python3-yaml`、`python3-jsonschema`；有多个解释器时用 `make PYTHON=/usr/bin/python3 check`。
-- PostgreSQL 16 的 `initdb`、`pg_ctl`、`psql`；演练还需 `postgres` 和 `pg_basebackup`。非标准安装请将其 `bin` 放到 `PATH`。保留可写、有空间的 `/tmp`。不需要正在运行的系统数据库、Docker、GPU 或模型账号。
+- PostgreSQL 16 的 `initdb`、`pg_ctl`、`psql`；演练还需 `postgres` 和 `pg_basebackup`。非标准安装请将其 `bin` 放到 `PATH`。保留可写、有空间的 `/tmp`。本机 TLS 联测用 OpenSSL 3 生成一次性测试证书。不需要正在运行的系统数据库、Docker、GPU 或模型账号。
 
 **构建体验包**：`make package-lab` 会把本次 release 程序、静态工作台、启动器和选定夹具打入 `artifacts/agentant-lab-<版本>-linux-<架构>-<摘要前缀>.tar.gz`，打印完整 SHA-256。`make test-package-lab` 还会在本机另解一份，实际启动四种模式、核对 CLI 和工作台、检查被修改的拷贝会拒绝启动。生成物不入 Git，未做生产签名或镜像发布。
 
@@ -123,6 +127,8 @@ make test-package-lab      # release 体验包、干净目录四次启动与内�
 make test-1a               # 聚焦身份、双人 CLI、权限、持久作业与双 Proxy 通知
 make test-d03              # 邮箱授权、投递事务、客户端与回退保护
 make test-handoff          # 空组、三身份、两端核验与无旧配置恢复
+make test-workflows        # 目录、运行端、委托、状态机、审批、FDE、回环 TLS 和模拟 IdP
+make test-fde-weekly       # 五个 Agent、四个处理进程、十五个请求、恢复与人工批准
 make test-knowledge        # Git 和站点摘要、跟随、撤权、卡片和私有库
 make test-event-recovery   # SSE、设备视图、双实例、配额和积压恢复
 make test-extensions       # 支持组、Skill、MCP、受限答复、模拟模型

@@ -83,6 +83,29 @@ impl Database {
 }
 
 impl Flow {
+    // Used only behind the service-bound runtime API. A workload token never
+    // enters current_sessions and cannot supply an Owner confirmation.
+    pub(crate) fn delegated(
+        tx: Tx,
+        actor: Principal,
+        policy_rev: i64,
+        grant_id: Uuid,
+        request_id: Uuid,
+        key: Option<Hash>,
+    ) -> Self {
+        Self {
+            tx,
+            actor,
+            policy_rev,
+            session_id: grant_id,
+            device_id: grant_id.to_string(),
+            request_id,
+            owner: None,
+            key,
+            reserved: false,
+        }
+    }
+
     /// A proof issued to a different person is never an approval, even if
     /// they are a group administrator or know the pending object ID.
     pub(crate) async fn require_owner(&mut self) -> Result<()> {
@@ -99,6 +122,25 @@ impl Flow {
         .map_err(db_error)?
         .ok_or(Error::Forbidden)?;
         Ok(())
+    }
+
+    /// Persist only the provisioning identity, never the login or bearer.
+    /// The approval may outlive a device, but not revocation at the issuer mapping.
+    pub(crate) async fn automation_owner(&mut self) -> Result<Option<Uuid>> {
+        self.require_owner().await?;
+        let mapping = sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT federation_id FROM owner_logins
+             WHERE workspace_id=$1 AND owner_id=$2 AND token_hash=$3",
+        )
+        .bind(&self.actor.workspace_id)
+        .bind(&self.actor.owner_id)
+        .bind(self.owner.as_ref().ok_or(Error::Forbidden)?.digest())
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db_error)?
+        .ok_or(Error::Forbidden)?;
+        lock_mapping(&mut self.tx, mapping).await?;
+        Ok(mapping)
     }
 
     pub(crate) async fn require_admin(&mut self) -> Result<()> {
@@ -264,6 +306,20 @@ impl Flow {
         .fetch_all(&mut *self.tx).await.map_err(db_error)?;
         self.finish(json!({"events":events})).await
     }
+}
+
+pub(crate) async fn lock_mapping(tx: &mut Tx, mapping: Option<Uuid>) -> Result<()> {
+    if let Some(mapping) = mapping {
+        sqlx::query(
+            "SELECT FROM federated_subjects WHERE mapping_id=$1 AND revoked_at IS NULL FOR SHARE",
+        )
+        .bind(mapping)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or(Error::Unauthenticated)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn check_assets(

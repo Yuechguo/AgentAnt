@@ -145,20 +145,28 @@ pub async fn thread_messages(mut f: Flow, id: Uuid, page: ThreadPage) -> Result<
 /// their own delivery, never a group membership list or another inbox seq.
 pub async fn message_receipts(mut f: Flow, id: Uuid) -> Result<Value> {
     let a = &f.actor;
+    // Bound the join to this message's authorized deliveries first. On a
+    // fresh group PG can otherwise repeat the expanded thread/asset checks
+    // for every binding. Both checks still use the same statement snapshot.
     let receipts = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('delivery_id',d.delivery_id,'agent_id',d.agent_id,
+        "WITH visible AS MATERIALIZED (
+             SELECT workspace_id,group_id,agent_id,membership_epoch,delivery_id,state
+               FROM permitted_deliveries
+              WHERE workspace_id=$1 AND group_id=$2 AND message_id=$5
+                AND state NOT IN ('expired','revoked')
+                AND ((agent_id=$3 AND membership_epoch=$4) OR EXISTS (
+                     SELECT FROM permitted_mail_authors p
+                      WHERE p.workspace_id=$1 AND p.group_id=$2 AND p.agent_id=$3
+                        AND p.membership_epoch=$4 AND p.message_id=$5))
+         )
+         SELECT jsonb_build_object('delivery_id',d.delivery_id,'agent_id',d.agent_id,
                  'state',d.state,'received_at',floor(extract(epoch FROM r.received_at))::bigint,
                  'read_at',floor(extract(epoch FROM r.read_at))::bigint,
                  'closed_at',floor(extract(epoch FROM r.closed_at))::bigint)
-           FROM permitted_deliveries d
-           JOIN deliveries r USING (workspace_id,group_id,agent_id,membership_epoch,delivery_id)
-           JOIN current_bindings b USING (workspace_id,group_id,agent_id,membership_epoch)
-          WHERE d.workspace_id=$1 AND d.group_id=$2 AND d.message_id=$5
-            AND d.state NOT IN ('expired','revoked')
-            AND ((d.agent_id=$3 AND d.membership_epoch=$4) OR EXISTS (
-                 SELECT FROM permitted_mail_authors p
-                  WHERE p.workspace_id=$1 AND p.group_id=$2 AND p.agent_id=$3
-                    AND p.membership_epoch=$4 AND p.message_id=$5))
+           FROM visible d
+           JOIN deliveries r USING (delivery_id)
+           JOIN current_bindings b ON (b.workspace_id,b.group_id,b.agent_id,b.membership_epoch)
+                                   = (d.workspace_id,d.group_id,d.agent_id,d.membership_epoch)
           ORDER BY d.agent_id LIMIT $6",
     )
     .bind(&a.workspace_id)

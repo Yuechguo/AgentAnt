@@ -1,6 +1,7 @@
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import * as v from 'valibot'
 import pkg from '../package.json' with { type: 'json' }
+import * as views from './observability.ts'
 import * as wire from './protocol.ts'
 
 const timeoutMs = 15_000
@@ -29,6 +30,11 @@ export function segment(id: string) {
   return encodeURIComponent(id)
 }
 
+function uuidSegment(value: string) {
+  if (!v.is(wire.uuid, value)) throw new ProxyError('Invalid run ID or page cursor.', 400)
+  return value
+}
+
 function decode<S extends v.GenericSchema>(schema: S, data: unknown): v.InferOutput<S> {
   const result = v.safeParse(schema, data)
   if (!result.success) throw new ProxyError('Unexpected proxy response. Check the console and API versions.')
@@ -39,6 +45,7 @@ export type Session = Awaited<ReturnType<typeof connect>>
 export type Send = { key: string; message: wire.Message }
 export type Feature = 'receipts' | 'tasks' | 'knowledge' | 'contexts' | 'bootstrap' | 'library'
   | 'experts' | 'model_controls' | 'pinned_references' | 'audit' | 'claim'
+type ReadOnlyFeature = 'registry' | 'workflows'
 export type Action<T> = {
   key: string
   execute: () => Promise<T>
@@ -133,7 +140,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
   const canTask = has('task_messages') && has('resolve')
   const canSend = has('direct_messages') && has('resolve')
 
-  function scoped(feature: Feature, path: string, needsOwner = false) {
+  function scoped(feature: Feature | ReadOnlyFeature, path: string, needsOwner = false) {
     if (!has(feature)) throw new ProxyError('This feature is not available. Check the group and proxy version.', 403)
     if (path.startsWith('me/')) {
       if (feature !== 'library' || !needsOwner || !/^me\/memories(?:(?:\/|\?after=)[\da-f-]{36})?$/i.test(path)) {
@@ -142,6 +149,33 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
       return `/${path}`
     }
     return `${group}/${path}`
+  }
+
+  // Check the decoded metadata, not the raw JSON: even a valid ID could
+  // reflect a credential. Private workflow fields have already been dropped.
+  function reflectsCredential(value: unknown): boolean {
+    if (typeof value === 'string') return value.includes(token) || (!!owner && value.includes(owner.proof))
+    return !!value && typeof value === 'object' && Object.values(value).some(reflectsCredential)
+  }
+
+  // These views have no write, arbitrary path, body or Owner-proof variant.
+  async function observe<S extends v.GenericSchema>(
+    feature: ReadOnlyFeature, suffix: string, schema: S, stop?: AbortSignal,
+  ) {
+    const path = scoped(feature, feature + suffix)
+    const signal = stop && AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)])
+    try {
+      const data = await json(path, schema, { signal })
+      signal?.throwIfAborted()
+      if (reflectsCredential(data)) throw new ProxyError('Unsafe proxy response. No data displayed.')
+      return data
+    } catch (error) {
+      // Don't echo even a provider's explanation into a metadata-only view.
+      if (!(error instanceof ProxyError) || !error.status) throw error
+      throw new ProxyError([403, 404, 410].includes(error.status)
+        ? 'This view is no longer available to this agent.'
+        : `The proxy returned HTTP ${error.status}.`, error.status)
+    }
   }
 
   // Freeze the body and preconditions at the first intent. A lookup never replays the write.
@@ -193,6 +227,34 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
     },
     async query<S extends v.GenericSchema>(feature: Feature, path: string, schema: S, body: unknown) {
       return json(scoped(feature, path), schema, write(crypto.randomUUID(), body))
+    },
+    async registry(filters: views.Filters = {}, after?: string, stop?: AbortSignal) {
+      const { capability, kind } = filters
+      if ((capability && !wire.validIdentifier(capability)) || (kind && !v.is(views.kind, kind)) ||
+          reflectsCredential([capability, kind])) throw new ProxyError('Invalid registry filter.', 400)
+      const params = new URLSearchParams()
+      if (capability) params.set('capability', capability)
+      if (kind) params.set('kind', kind)
+      if (after) params.set('after', uuidSegment(after))
+      const result = await observe('registry', params.size ? `?${params}` : '', views.registry, stop)
+      if (result.services.some(s => (capability && s.capability !== capability) || (kind && s.kind !== kind))) {
+        throw new ProxyError('Services do not match the requested filters.')
+      }
+      return result
+    },
+    async workflows(after?: string, stop?: AbortSignal) {
+      const result = await observe('workflows', after ? `?after=${uuidSegment(after)}` : '', views.workflows, stop)
+      if (result.runs.some(run => run.requester !== binding.agent_id)) {
+        throw new ProxyError('Workflow list does not match this session.')
+      }
+      return result
+    },
+    async workflow(id: string, stop?: AbortSignal) {
+      const run = await observe('workflows', `/${uuidSegment(id)}`, views.workflow, stop)
+      if (run.run_id !== id || run.requester !== binding.agent_id) {
+        throw new ProxyError('Workflow does not match the requested run and session.')
+      }
+      return run
     },
     // A model request has no operation lookup and must never use the
     // collaboration retry dialog. The demo cannot send user-supplied content.

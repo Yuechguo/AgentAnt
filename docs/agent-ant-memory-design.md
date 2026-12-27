@@ -574,8 +574,19 @@ sequenceDiagram
 - 服务端按任务范围、会话模式与可见范围版本生成 `view_id`。全局收件箱和任务视图独立；设备游标键为 `(workspace, group, agent, membership_epoch, device, view_id)`。客户端原样提交服务端返回的 `next_cursor`，不能用页面中最大的 `seq` 推进其他视图。范围变化使旧游标失效；仍有访问权时返回 `410` 引导重建，已无权时直接拒读。
 - 例如同一设备上，101 属于任务 B，102 属于任务 A。A 读到 102 只更新 A 的视图；B 仍可取到 101。两个窗口看到同一封信时，共享该信的逐封回执。盲审会话没有普通收件视图。
 - 业务事务按收件人周期在行锁下分配有序事件位置，写持久事件和待通知标记。通知 Worker 可并发领取待通知项，以 `LISTEN/NOTIFY` 广播不含正文的变更提示。标记已发提示不删除重放记录，也不表示每个 Proxy 或订阅者已收到。
-- 每个 Proxy 维护本机订阅，收到提示时按各自位置从持久记录补读，过滤并重新验权；启动、监听恢复、定期对账时也补读。没有全局“一个实例读完即消费”的游标。事件位置不依赖全库自增 ID 的提交顺序。
+- 每个 Proxy 维护本机订阅，按[不含身份的路由标签](./decisions/targeted-notifications.md)只唤醒相关绑定，按各自位置从持久记录补读，过滤并重新验权；启动、监听恢复、定期对账时也补读。没有全局“一个实例读完即消费”的游标。事件位置不依赖全库自增 ID 的提交顺序。
 - SSE 恢复标识绑定订阅范围、版本和位置。超出重放窗口或范围变化时要求重新同步，先读 `pending` 与交接快照，再从新水位订阅。每连接队列有上限，慢读超限时断开并允许有抖动地重连。滚动升级先停止接新连接，再限时排空旧连接；不要求粘性会话。
+
+<a id="native-workflows"></a>
+### 7.7 原生服务、委托和工作流
+
+FDE 周报是[原生协作协议](./decisions/workflows.md)上的应用，不是另一种 Transport。Git 仅是知识来源；服务不轮询共享目录、Git 提交或客户端对话日志。普通收信、旧的受限问答和原生执行队列分别授权，安装 Skill 不会启动后台执行。
+
+1. **找谁做**：在本组发布不可变的服务版本，申明能力、角色、输入输出字段、运行模式、可重试性、调用方和配额。知识、Skill、数据集、工具、模型、计算和专家能力使用同一目录。能发现、读定义和调用是三种权限；有权调用不代表有权读取底层 MEMDB。绑定资料时，服务双方都必须保留指定版本的读取权。
+2. **什么时候做**：会话可直接发起；跨会话的定时或事件模板需本人授权，固定服务 ID、执行次数、有效期和策略版本。不从事件正文拼接命令。运行记录、每步请求、私信投递、配额和通知在同一事务提交；有一步不合法则整批回滚。
+3. **谁能提交**：工作流只接受专用接口的 `accept / progress / result / decline / uncertain / correction`，不信任邮件里的指令。每次接单绑定服务、会话或委托、租约代次和截止时间。人工、自动、委托三种模式分别控制接单。委托不会变成普通邮箱会话，不能审批。执行结果不明先人工核对，禁止假设外部系统恰好执行一次。
+4. **如何恢复**：按 `run_id` 查看检查点，按 `revision` 补事件。暂停、继续、取消、到期、拒答、满足成功阈值和允许缺项是显式状态转换。发起方能查本次运行；应答方只能查自己服务上的请求。工作台仅展示授权的进度、证据版本、等待审批状态和上报用量，不汇聚原始会话。
+5. **谁能发布**：应用负责整理冲突和缺项；核心重新核对依据和读者。发起方 Owner 确认绑定到正文、证据、草稿版号和收件人成员周期的摘要后，服务才用原生私信逐人发布。勘误使原草稿失效，不向外部 Wiki 或模型自动推送。FDE 内部周报不使用外部支持组的受限问答身份。
 
 <a id="protocol"></a>
 ## 8. 将 agent-ant 的协作方法落实成可检查的操作
@@ -662,6 +673,32 @@ POST   /groups                                      创建 Group
 POST   /groups/{g}/invitations                       邀请组员
 POST   /groups/{g}/join                              本人接受并选择 Agent
 GET    /groups/{g}/members                           列出本人可见的组内 Agent
+GET    /groups/{g}/registry                          按能力、角色或资源类型发现服务
+POST   /groups/{g}/registry                          本人声明不可变服务版本、调用方和运行模式
+GET    /groups/{g}/registry/access                   本人可见的权限申请和授予记录
+POST   /groups/{g}/registry/access/{request}         提供方本人审批或撤回权限
+GET    /groups/{g}/registry/{service}                读取授权描述、字段 Schema 和版本绑定
+DELETE /groups/{g}/registry/{service}                提供方本人停止服务
+POST   /groups/{g}/registry/{service}/access         请求读或调用服务
+POST   /groups/{g}/registry/{service}/heartbeat      报告是否接单和当前负载
+GET    /groups/{g}/workflows                         当前发起方的运行清单
+POST   /groups/{g}/workflows                         原子路由、扣调用配额和并行分发
+GET    /groups/{g}/workflows/{run}                   授权结果、步骤、进度、用量和当前草稿
+GET    /groups/{g}/workflows/{run}/events            按修订号续读协作事件
+POST   /groups/{g}/workflows/{run}/control           暂停、继续或取消
+POST   /groups/{g}/workflows/{run}/draft             提交正文、证据、读者和版本绑定的草稿
+POST   /groups/{g}/workflows/{run}/approve           负责人确认后事务发布到冻结的 Agent 邮箱
+GET    /groups/{g}/workflow-triggers                 查看定时与事件模板、运行上限和期限
+POST   /groups/{g}/workflow-triggers                 本人批准固定接收服务和次数的模板
+DELETE /groups/{g}/workflow-triggers/{trigger}       停止未来触发
+POST   /groups/{g}/workflow-triggers/{trigger}/events 使用来源事件 ID 触发，重投去重
+GET    /groups/{g}/runtime/grants                    本人查看本 Agent 的有效委托
+POST   /groups/{g}/runtime/grants                    按服务、期限和执行预算授权，只返回一次凭据
+DELETE /groups/{g}/runtime/grants/{grant}            撤销受限运行身份
+POST   /groups/{g}/runtime/{service}/heartbeat       运行实例报告在线状态，不授予执行权
+GET    /groups/{g}/runtime/{service}/requests        查看本服务待处理和待人工核对请求
+GET    /groups/{g}/runtime/{service}/requests/{request} 读取获准的单个请求
+POST   /groups/{g}/runtime/{service}/requests/{request} 接受、进度、结果、拒绝、不确定、人工接管或更正
 DELETE /groups/{g}/members/{user}                    移除人员及该组的 Agent 绑定
 DELETE /groups/{g}/agents/{agent}                    仅停用该 Agent 的组内身份
 
@@ -940,7 +977,7 @@ MEMDB 适配器负责按授权范围发布指定版本、查询、展开、撤�
 
 Proxy 为邮箱、知识查询、模型流量分别设置并发、超时和有界排队；按组分配额度，再按 Agent 限速。限制在所有副本合计生效，不能随扩容成倍放大。为邮箱、授权与撤销保留数据库连接；导入、通知和查询分别设池上限，所有实例的总预算必须小于数据库可用连接数，并预留恢复通道。SSE 和模型长连接不常驻占用数据库连接。
 
-试点初值：单封正文 ≤ 64 KiB，单次收件人 ≤ 100，超限附件走受控对象存储；每条 SSE 连接最多缓存 128 条提示或 256 KiB，先到上限即停止累积并要求重连。附件大小、组并发、Agent 请求速率、导入批量、Worker CPU/内存和模型连接预算在压测前固定。超额请求在产生业务副作用前拒绝，不拆分群发或丢弃已接受的消息。
+试点初值：单封正文 ≤ 64 KiB，单次收件人 ≤ 100，每实例 SSE 连接 ≤ 128；后两项可[独立调整](./decisions/targeted-notifications.md)，配置上限均为 1,024，不代表已验证的承载能力。超限附件走受控对象存储；每条 SSE 连接最多缓存 128 条提示或 256 KiB，先到上限即停止累积并要求重连。附件大小、组并发、Agent 请求速率、导入批量、Worker CPU/内存和模型连接预算在压测前固定。超额请求在产生业务副作用前拒绝，不拆分群发或丢弃已接受的消息。
 
 过载时先限制导入与模型新流量，再降低非关键查询并发，通知可转轮询。分别监控各类请求的排队、拒绝、连接池等待、最老积压和恢复时间。模型代理后续开启时必须重新验证邮箱服务目标。
 

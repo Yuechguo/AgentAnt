@@ -3,9 +3,10 @@
 pub mod access;
 pub mod identity;
 pub mod reads;
+pub mod workflows;
 
 pub use ant_mail::{
-    AssetRef, ContextRef, DeliveryState, MAX_RECIPIENTS, Parent, SendMessage, Target,
+    AssetRef, ContextRef, DeliveryState, Kind, MAX_RECIPIENTS, Parent, SendMessage, Target,
 };
 use ant_tasks::{Action, Item, Rejection};
 use async_trait::async_trait;

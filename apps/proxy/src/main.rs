@@ -1,8 +1,10 @@
-//! Loopback-only prototype. A running proxy never seeds data or changes the schema.
+//! Loopback-only backend. A running proxy never seeds data or changes the schema.
 
+mod federation;
 mod http;
 
 use ant_postgres::Database;
+use federation::LoginMode;
 use std::{env, future::IntoFuture, net::SocketAddr, time::Duration};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -26,6 +28,21 @@ async fn publish(db: Database, mut drain: watch::Receiver<bool>) {
     }
 }
 
+async fn workflow_clock(db: Database, mut drain: watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = drain.changed() => return,
+            _ = tick.tick() => {
+                if let Err(error) = db.workflow_tick().await {
+                    eprintln!("Workflow clock deferred: {error}");
+                }
+            }
+        }
+    }
+}
+
 #[tokio::main(worker_threads = 4)]
 async fn main() -> Result<(), &'static str> {
     let url = env::var("AGENTANT_DATABASE_URL")
@@ -35,11 +52,16 @@ async fn main() -> Result<(), &'static str> {
         .parse()
         .map_err(|_| "Invalid AGENTANT_BIND")?;
     if !address.ip().is_loopback() {
-        return Err("This development proxy only accepts a loopback address");
+        return Err("The proxy only accepts a loopback address");
     }
-    let database = Database::connect(&url)
-        .await
-        .map_err(|_| "Database unavailable")?;
+    let login = LoginMode::load()?;
+    let database = match &login {
+        LoginMode::Lab => Database::connect(&url).await,
+        LoginMode::Enterprise(issuer) => {
+            Database::connect_federated(&url, &issuer.policy.issuer).await
+        }
+    }
+    .map_err(|_| "Database or identity policies unavailable")?;
     let mut terminate =
         signal(SignalKind::terminate()).map_err(|_| "Signal handler unavailable")?;
     let (drain, mut draining) = watch::channel(false);
@@ -56,7 +78,8 @@ async fn main() -> Result<(), &'static str> {
         }
         Err(env::VarError::NotPresent) | Ok("0") => {
             database.ready().await.map_err(|_| "Schema not ready")?;
-            http::router(database, draining.clone())
+            tokio::spawn(workflow_clock(database.clone(), draining.clone()));
+            login.attach(http::router(database, draining.clone()))
         }
         _ => return Err("Invalid listener mode"),
     }

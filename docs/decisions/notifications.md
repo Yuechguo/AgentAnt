@@ -1,5 +1,7 @@
 # 阶段 1A · D30：多实例通知与恢复
 
+**版本说明**：以下保留 D30 初版决策和实测。自 `0017_notifications` 起，普通消息改为[按成员周期定向唤醒](./targeted-notifications.md)，空提示仍用于撤权、恢复和旧版兼容。每实例 128 条订阅为默认值，不再是固定上限。
+
 **决定：用 PostgreSQL 保存顺序和重放位置，空通知只唤醒 Proxy。** 复用 [0001](../../db/migrations/0001_collaboration.up.sql) 的 `inbox_heads` 和 `event_outbox`，不新增表、消息队列、业务入口或共享消费游标。范围为隔离原型的事件分发，对应[设计 §7.6](../agent-ant-memory-design.md#event-stream) 和 §11.4。
 
 ## 提交和提示

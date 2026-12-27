@@ -1,12 +1,13 @@
-//! Client for the isolated AgentAnt v1 prototype. No implicit write retries.
+//! AgentAnt v1 client. No implicit write retries or credential-bearing redirects.
 
 mod connector;
 mod events;
 mod identity;
 mod model;
+pub mod runtime;
 mod workflow;
 
-use std::{env, net::SocketAddr, time::Duration};
+use std::{env, fs, io::Read, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 pub use connector::ProxyConnector;
 pub use events::{Event, EventType, Events};
@@ -72,10 +73,40 @@ impl From<reqwest::Error> for Error {
     }
 }
 
+fn private_roots(path: &Path) -> Result<Arc<[reqwest::Certificate]>> {
+    const MAX: u64 = 64 * 1024;
+    let invalid = || Error::InvalidInput("expected a trusted absolute PEM CA file");
+    if !path.is_absolute() || !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err(invalid());
+    }
+    let file = fs::File::open(path).map_err(|_| invalid())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata().map_err(|_| invalid())?.mode() & 0o022 != 0 {
+            return Err(invalid());
+        }
+    }
+    let mut pem = Vec::new();
+    file.take(MAX + 1)
+        .read_to_end(&mut pem)
+        .map_err(|_| invalid())?;
+    if pem.len() as u64 > MAX {
+        return Err(invalid());
+    }
+    let roots = reqwest::Certificate::from_pem_bundle(&pem).map_err(|_| invalid())?;
+    if roots.is_empty() {
+        return Err(invalid());
+    }
+    Ok(roots.into())
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     origin: Url,
+    // Retain the exact trust decision across the synchronous connector's new reactors.
+    private_roots: Option<Arc<[reqwest::Certificate]>>,
     bearer: Option<HeaderValue>,
     // Set only on a private, one-request copy by the Owner endpoint allowlist.
     owner_proof: Option<HeaderValue>,
@@ -83,19 +114,74 @@ pub struct Client {
 
 impl Client {
     pub fn from_env() -> Result<Self> {
-        let url = env::var_os("AGENTANT_URL").unwrap_or_else(|| DEFAULT_URL.into());
-        let token = env::var_os("AGENTANT_TOKEN")
-            .map(|t| t.into_string().map_err(|_| Error::Authentication))
-            .transpose()?;
-        Self::new(url.to_str().unwrap_or_default(), token.as_deref())
+        Self::from_env_at(None)
     }
 
+    /// A selection (including --server) can never establish or override trust.
+    /// The legacy environment bearer is for the isolated HTTP lab only.
+    pub fn from_env_at(server: Option<&str>) -> Result<Self> {
+        let setting = |name| {
+            env::var_os(name)
+                .map(|v| {
+                    v.into_string()
+                        .map_err(|_| Error::InvalidInput("invalid origin"))
+                })
+                .transpose()
+        };
+        let pin = setting("AGENTANT_TRUSTED_ORIGIN")?;
+        let selected = setting("AGENTANT_URL")?;
+        let url = server
+            .or(selected.as_deref())
+            .or(pin.as_deref())
+            .unwrap_or(DEFAULT_URL);
+        let origin = Self::parse_origin(url)?;
+        let ca = env::var_os("AGENTANT_CA_FILE");
+        let legacy = env::var_os("AGENTANT_TOKEN");
+        if legacy.is_some() && (pin.is_some() || server.is_some()) {
+            return Err(Error::InvalidInput(
+                "unset AGENTANT_TOKEN before selecting a server or trusted origin",
+            ));
+        }
+        if let Some(pin) = pin {
+            if origin.scheme() != "https"
+                || origin != Self::parse_origin(&pin)?
+                || pin.strip_suffix('/').unwrap_or(&pin) != origin.origin().ascii_serialization()
+            {
+                return Err(Error::InvalidInput(
+                    "server must match the canonical HTTPS AGENTANT_TRUSTED_ORIGIN",
+                ));
+            }
+            let roots = ca
+                .as_deref()
+                .map(|p| private_roots(Path::new(p)))
+                .transpose()?;
+            return Self::build(origin, None, roots);
+        }
+        if ca.is_some() || origin.scheme() != "http" {
+            return Err(Error::InvalidInput(
+                "HTTPS requires an explicit AGENTANT_TRUSTED_ORIGIN",
+            ));
+        }
+        let token = legacy
+            .map(|t| t.into_string().map_err(|_| Error::Authentication))
+            .transpose()?;
+        Self::build(origin, token.as_deref(), None)
+    }
+
+    /// Explicit application-supplied origin and credentials. Reads no environment.
     pub fn new(url: &str, token: Option<&str>) -> Result<Self> {
+        Self::build(Self::parse_origin(url)?, token, None)
+    }
+
+    fn parse_origin(url: &str) -> Result<Url> {
         let invalid = || Error::InvalidInput("expected an HTTPS origin or loopback HTTP origin");
         // URL parsing would otherwise silently resolve /path/.. to an origin.
         let (_, authority) = url.split_once("://").ok_or_else(invalid)?;
-        if authority.trim_end_matches('/').contains(['/', '\\', '@'])
-            || url.chars().any(char::is_whitespace)
+        if authority
+            .strip_suffix('/')
+            .unwrap_or(authority)
+            .contains(['/', '\\', '@', '%'])
+            || url.chars().any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(invalid());
         }
@@ -105,9 +191,26 @@ impl Client {
             || origin.query().is_some()
             || origin.fragment().is_some()
             || origin.path() != "/"
+            || origin.port() == Some(0)
         {
             return Err(invalid());
         }
+        Ok(origin)
+    }
+
+    fn new_transport(&self) -> Result<Self> {
+        Self::build(
+            self.origin.clone(),
+            self.token(),
+            self.private_roots.clone(),
+        )
+    }
+
+    fn build(
+        origin: Url,
+        token: Option<&str>,
+        private_roots: Option<Arc<[reqwest::Certificate]>>,
+    ) -> Result<Self> {
         let mut http = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -115,18 +218,27 @@ impl Client {
             .connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(30));
         match (origin.scheme(), origin.host()) {
-            ("https", Some(_)) => {}
+            ("https", Some(_)) => {
+                http = http.https_only(true);
+                if let Some(roots) = &private_roots {
+                    http = http.tls_built_in_root_certs(false);
+                    for root in roots.iter() {
+                        http = http.add_root_certificate(root.clone());
+                    }
+                }
+            }
             ("http", Some(Host::Ipv4(ip))) if ip.is_loopback() => {}
             ("http", Some(Host::Ipv6(ip))) if ip.is_loopback() => {}
             ("http", Some(Host::Domain("localhost"))) => {
                 // Do not trust external DNS or proxy settings for plaintext credentials.
                 http = http.resolve("localhost", SocketAddr::from(([127, 0, 0, 1], 80)));
             }
-            _ => return Err(invalid()),
+            _ => return Err(Error::InvalidInput("expected HTTPS or loopback HTTP")),
         }
         Ok(Self {
             http: http.build()?,
             origin,
+            private_roots,
             bearer: token.map(bearer).transpose()?,
             owner_proof: None,
         })
@@ -135,6 +247,10 @@ impl Client {
     /// Canonical service scope, including the scheme and non-default port.
     pub fn origin(&self) -> &str {
         self.origin.as_str()
+    }
+
+    pub fn is_https(&self) -> bool {
+        self.origin.scheme() == "https"
     }
 
     pub fn is_loopback(&self) -> bool {

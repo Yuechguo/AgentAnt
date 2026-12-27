@@ -13,8 +13,10 @@ mod limits;
 pub mod models;
 mod queries;
 pub mod receipts;
+pub mod registry;
 mod signals;
 pub mod tasks;
+pub mod workflows;
 
 use ant_application::access::Subject as Principal;
 use ant_application::reads::VerifiedView;
@@ -55,7 +57,9 @@ impl Database {
                     'public.current_bindings'::regclass, 'public.identity_events'::regclass,
                     'public.readable_events'::regclass, 'public.readable_deliveries'::regclass,
                     'public.permitted_deliveries'::regclass, 'public.permitted_events'::regclass,
-                    'public.readable_assets'::regclass, 'public.readable_contexts'::regclass
+                    'public.readable_assets'::regclass, 'public.readable_contexts'::regclass,
+                    'public.live_registry'::regclass, 'public.workflow_runs'::regclass,
+                    'public.runtime_grants'::regclass, 'public.federated_subjects'::regclass
                FROM event_outbox LIMIT 0",
         )
         .persistent(false)

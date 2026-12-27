@@ -1,0 +1,25 @@
+{
+  "mode": "autonomous",
+  "max_calls": 20,
+  "concurrency": 2,
+  "handler": {
+    "kind": "answers",
+    "answers": {
+      "W01": {"output": {"answer": "green"}},
+      "W02": {"output": {"answer": "v4.2.1"}},
+      "W03": {"output": {"answer": "0"}},
+      "W04": {"output": {"answer": "合成客户已完成首轮验收。"}},
+      "W05": {"output": {"answer": "green"}},
+      "W06": {"output": {"answer": "v4.2.1"}},
+      "W07": {"output": {"answer": "0"}},
+      "W08": {"output": {"answer": "回归用例通过，待复查边界条件。"}},
+      "W09": {"output": {"answer": "green"}},
+      "W10": {"output": {"answer": "v4.2.1"}},
+      "W11": {"output": {"answer": "0"}},
+      "W12": {"output": {"answer": "发版前与 Triage 复核阻塞项。"}},
+      "W13": {"output": {"answer": "red"}},
+      "W14": {"output": {"answer": "v4.2.1"}},
+      "W15": {"decline": "waiting for evidence"}
+    }
+  }
+}

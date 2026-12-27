@@ -1,13 +1,16 @@
+mod introspection;
+
 use super::{App, Auth, Failure, ResponseResult, single_header};
+use crate::federation::LoginMode;
 use ant_application::{
     Error, SessionKey,
     identity::{Action, Command, Groups, IdentityStore, Intent, Outcome},
 };
 use ant_postgres::Database;
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{FromRequestParts, Path, State, rejection::JsonRejection},
-    http::{Method, StatusCode, request::Parts},
+    http::{HeaderMap, Method, StatusCode, request::Parts},
     routing::{delete, get, post},
 };
 use serde::Deserialize;
@@ -103,9 +106,27 @@ struct Device {
     device_id: String,
 }
 
-async fn login(write: Write, body: Body<Device>) -> Reply {
+async fn login(
+    State(app): State<App>,
+    Extension(mode): Extension<LoginMode>,
+    Extension(request_id): Extension<Uuid>,
+    headers: HeaderMap,
+    body: Body<Device>,
+) -> Reply {
+    let token = single_header(&headers, "authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or(Error::Unauthenticated)?;
+    if headers.contains_key("x-owner-authorization") {
+        return Err(Error::Unauthenticated.into());
+    }
+    let key = single_header(&headers, "idempotency-key").ok_or(Error::Invalid)?;
     let Json(Device { device_id }) = body.map_err(|_| Error::Invalid)?;
-    write.apply(Command::Login { device_id }).await
+    let intent = Intent::new(Command::Login { device_id }, key, request_id)?;
+    // Only this route can exchange an IdP token. Validate again on every
+    // retry; the existing receipt path never reconstructs a lost bearer.
+    let credential = introspection::verify(&mode, &app.db, token).await?;
+    let outcome = app.db.apply_as(credential, intent).await?;
+    Ok((StatusCode::CREATED, Json(outcome)))
 }
 
 async fn logout(write: Write, Path(login_id): Path<Uuid>) -> Reply {

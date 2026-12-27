@@ -46,6 +46,18 @@ pub enum Resource<'a> {
     Model,
     Traces(Option<&'a str>),
     Trace(&'a str),
+    Directory {
+        capability: Option<&'a str>,
+        kind: Option<&'a str>,
+        role: Option<&'a str>,
+        after: Option<&'a str>,
+    },
+    Service(&'a str),
+    ServiceAccess(Option<&'a str>, Option<Uuid>),
+    Workflows(Option<&'a str>),
+    Workflow(&'a str),
+    WorkflowEvents(&'a str, u64),
+    Triggers,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +112,18 @@ pub enum Change<'a> {
     WithdrawTriage(&'a str),
     ConfigureModel,
     DeleteTrace(&'a str),
+    PublishService,
+    WithdrawService(&'a str),
+    Heartbeat(&'a str),
+    RequestServiceAccess(&'a str),
+    DecideServiceAccess(&'a str),
+    StartWorkflow,
+    ControlWorkflow(&'a str),
+    DraftWorkflow(&'a str),
+    ApproveWorkflow(&'a str),
+    CreateTrigger,
+    StopTrigger(&'a str),
+    TriggerEvent(&'a str),
 }
 
 struct Route<'a> {
@@ -208,6 +232,25 @@ impl<'a> Resource<'a> {
                 .param("after", after)
                 .owner(),
             Trace(id) => get("model_controls", vec!["models", "traces", id]).owner(),
+            Directory {
+                capability,
+                kind,
+                role,
+                after,
+            } => get("registry", vec!["registry"])
+                .param("capability", capability)
+                .param("kind", kind)
+                .param("role", role)
+                .param("after", after),
+            Service(id) => get("registry", vec!["registry", id]),
+            ServiceAccess(status, after) => get("registry", vec!["registry", "access"])
+                .param("status", status)
+                .param("after", after.map(|id| id.to_string()).as_deref()),
+            Workflows(after) => get("workflows", vec!["workflows"]).param("after", after),
+            Workflow(id) => get("workflows", vec!["workflows", id]),
+            WorkflowEvents(id, after) => get("workflows", vec!["workflows", id, "events"])
+                .param("after", Some(&after.to_string())),
+            Triggers => get("workflows", vec!["workflow-triggers"]),
         }
     }
 }
@@ -282,11 +325,23 @@ impl<'a> Change<'a> {
             WithdrawTriage(id) => delete("experts", vec!["triage", "releases", id]),
             ConfigureModel => post("model_controls", vec!["models"]).owner(),
             DeleteTrace(id) => delete("model_controls", vec!["models", "traces", id]),
+            PublishService => post("registry", vec!["registry"]).owner(),
+            WithdrawService(id) => delete("registry", vec!["registry", id]),
+            Heartbeat(id) => post("registry", vec!["registry", id, "heartbeat"]),
+            RequestServiceAccess(id) => post("registry", vec!["registry", id, "access"]),
+            DecideServiceAccess(id) => post("registry", vec!["registry", "access", id]).owner(),
+            StartWorkflow => post("workflows", vec!["workflows"]),
+            ControlWorkflow(id) => post("workflows", vec!["workflows", id, "control"]),
+            DraftWorkflow(id) => post("workflows", vec!["workflows", id, "draft"]),
+            ApproveWorkflow(id) => post("workflows", vec!["workflows", id, "approve"]).owner(),
+            CreateTrigger => post("workflows", vec!["workflow-triggers"]).owner(),
+            StopTrigger(id) => delete("workflows", vec!["workflow-triggers", id]),
+            TriggerEvent(id) => post("workflows", vec!["workflow-triggers", id, "events"]),
         }
     }
 }
 
-fn has_secret(value: &Value) -> bool {
+pub(crate) fn has_secret(value: &Value) -> bool {
     match value {
         Value::Object(fields) => fields.iter().any(|(key, v)| {
             matches!(
@@ -352,7 +407,7 @@ fn check_input(value: &Value) -> Result<()> {
 
 impl Client {
     // Never make an Owner-bearing Client public or reuse it across requests.
-    fn scoped(&self, needs_owner: bool, owner: Option<&Client>) -> Result<Self> {
+    pub(crate) fn scoped(&self, needs_owner: bool, owner: Option<&Client>) -> Result<Self> {
         match (needs_owner, owner) {
             (false, None) => Ok(self.clone()),
             (false, Some(_)) => Err(Error::InvalidInput(
@@ -438,6 +493,20 @@ impl Client {
                     && value["asset_id"] == id
                     && value["version"] == version
             }
+            Resource::Directory { .. } => value["services"].is_array(),
+            Resource::Service(id) => value["service_id"] == id,
+            Resource::ServiceAccess(..) => value["requests"].is_array(),
+            Resource::Workflows(_) => value["runs"].is_array(),
+            Resource::Workflow(id) => {
+                value["run_id"] == id
+                    && value["steps"].is_array()
+                    && value["revision"].is_u64()
+                    && value["events"].is_array()
+            }
+            Resource::WorkflowEvents(id, _) => {
+                value["run_id"] == id && value["events"].is_array() && value["next"].is_u64()
+            }
+            Resource::Triggers => value["triggers"].is_array(),
             _ => true,
         };
         valid.then_some(value).ok_or(Error::Protocol)
@@ -484,6 +553,33 @@ impl Client {
         client
             .write(req, StatusCode::OK, |r| action.accepts(body, r))
             .await
+    }
+
+    pub async fn start_workflow(&self, group: &str, key: &str, spec: &Value) -> Result<Value> {
+        self.change(group, Change::StartWorkflow, key, Some(spec), None)
+            .await
+    }
+
+    pub async fn workflow_run(&self, group: &str, run: Uuid) -> Result<Value> {
+        self.read(group, Resource::Workflow(&run.to_string()), None)
+            .await
+    }
+
+    pub async fn draft_workflow(
+        &self,
+        group: &str,
+        run: Uuid,
+        key: &str,
+        draft: &Value,
+    ) -> Result<Value> {
+        self.change(
+            group,
+            Change::DraftWorkflow(&run.to_string()),
+            key,
+            Some(draft),
+            None,
+        )
+        .await
     }
 
     pub async fn tasks(&self, group: &str) -> Result<Vec<Value>> {

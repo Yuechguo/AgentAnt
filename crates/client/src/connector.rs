@@ -115,7 +115,7 @@ impl ProxyConnector {
                     .build().map_err(|_| port::Error::Unavailable)?;
                 runtime.block_on(async {
                     let request = async {
-                        let client = Client::new(self.client.origin(), self.client.token()).map_err(map_error)?;
+                        let client = self.client.new_transport().map_err(map_error)?;
                         let identity = client.session_info().await.map_err(map_error)?;
                         if identity.group_id != self.group || identity.session_id.to_string() != self.subject
                             || identity.view_id != self.view_id {

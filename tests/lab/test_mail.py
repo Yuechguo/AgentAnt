@@ -206,6 +206,55 @@ class Mail(LabCase):
             "messages": 1, "deliveries": 100, "command_receipts": 1, "audit_events": 1, "event_outbox": 100,
         })
 
+    def test_larger_atomic_send_stays_frozen_and_replayable_on_a_default_proxy(self):
+        _, large = self.lab.proxy(AGENTANT_MAIL_MAX_RECIPIENTS="256")
+        self.sql("""
+            INSERT INTO agents SELECT 'lab','extra-'||n,'user-b' FROM generate_series(1,255) n;
+            INSERT INTO group_agents (workspace_id,group_id,agent_id,membership_epoch,owner_id)
+                SELECT workspace_id,'pd-routing',agent_id,1,owner_id FROM agents WHERE agent_id LIKE 'extra-%';
+        """)
+        self.request(SEND, data=group(), key="large", port=large, status=400)  # 257 recipients
+        self.sql("UPDATE group_agents SET active=false WHERE agent_id='extra-255'")
+        self.request(SEND, data=group(), key="large", status=400)
+        self.assertFalse(any(self.send_counts().values()))
+
+        # Even across two worker batches, losing a single outbox row rolls
+        # back the *one* command, audience, message, counters and deliveries.
+        self.sql("""
+            CREATE FUNCTION omit_large() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER omit_large BEFORE INSERT ON event_outbox FOR EACH ROW
+              WHEN (NEW.agent_id='extra-254') EXECUTE FUNCTION omit_large();
+        """)
+        self.request(SEND, data=group(), key="large", port=large, status=503)
+        self.sql("DROP TRIGGER omit_large ON event_outbox")
+        self.assertFalse(any(self.send_counts().values()))
+        self.assertEqual(self.sql("SELECT (SELECT count(*) FROM threads),(SELECT count(*) FROM inbox_heads)"), "0|0")
+
+        accepted = self.send("large", group(), port=large)
+        self.assertEqual(self.send("large", group(), "second-device"), accepted)
+        self.assertEqual(self.request(RESOLVE, data=SEND_TARGET, key="large")["result"], accepted)
+        self.assertEqual(self.send_counts(), {
+            "messages": 1, "deliveries": 256, "command_receipts": 1, "audit_events": 1, "event_outbox": 256,
+        })
+        path = SEND + "/" + accepted["message_id"] + "/receipts"
+        self.assertEqual(len(self.request(path)["receipts"]), 256)
+        self.assertEqual(len(self.request(path, "cache-b")["receipts"]), 1)
+        self.lab.worker()
+        self.wait_sql("SELECT count(*) FROM event_outbox WHERE hinted_at IS NULL", "0")
+        self.assertEqual(self.sql("SELECT count(DISTINCT xmin::text) FROM event_outbox"), "2")
+
+        self.add_agent()
+        follow = group(thread_id=accepted["thread_id"])
+        self.request(SEND, "extra-b", follow, "not-mine", status=404)
+        self.request(SEND, data=follow, key="follow", status=400)
+        self.send("follow", follow, port=large)
+        self.assertEqual(self.sql("SELECT count(*),count(DISTINCT agent_id) FROM deliveries"), "512|256")
+        self.assertFalse(self.inbox("extra-b"))
+        self.sql("UPDATE group_agents SET active=false WHERE agent_id='extra-1'")
+        self.request(RESOLVE, data=SEND_TARGET, key="large", status=404)
+        self.request(SEND, data=follow, key="lost-one", port=large, status=404)
+        self.assertEqual(self.sql("SELECT count(*) FROM deliveries"), "512")
+
     def test_downgrade_refuses_even_a_private_task_thread(self):
         sent = self.send("private", {**message(), "task_id": "t-42"})
         result = subprocess.run(

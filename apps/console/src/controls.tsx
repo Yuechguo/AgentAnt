@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { explain, ProxyError, uncertain, type Action, type Session } from './api'
 
 export type Page = 'Mail' | 'Tasks & resume' | 'Context cards' | 'Evidence' | 'Sources'
-  | 'Library' | 'Private model' | 'Session' | 'FDE support'
+  | 'Library' | 'Private model' | 'Session' | 'FDE support' | 'Workflows' | 'Registry'
 export type ResumeMail = { task: string; cursor?: string }
 
 type Commit = <T>(title: string, action: Action<T>, applied: (value: T) => void, review?: ReactNode) => void
@@ -24,37 +24,48 @@ export function useDesk() {
   return context
 }
 
-// Changing the selector hides the previous private result immediately, including on failure.
-export function useRead<T>(load: () => Promise<T>, selector: string | false = '') {
+// Only a background poll may keep the current view while it checks for updates.
+// Switching selectors, manual reloads and failed reads all clear private data.
+export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, selector: string | false = '', automatic = false) {
   const [revision, setRevision] = useState(0)
-  const [result, setResult] = useState<{ key: string; data?: T; error?: string }>()
+  const [poll, setPoll] = useState(0)
+  const [result, setResult] = useState<{ key: string; poll: number; data?: T; error?: string }>()
   const key = selector === false ? false : `${revision}/${selector}`
   useEffect(() => {
-    let current = true
-    setResult(undefined)
+    const controller = new AbortController()
+    const { signal } = controller
+    setResult(previous => previous?.key === key ? previous : undefined)
     if (key !== false) {
       void Promise.resolve().then(async () => {
-        if (!current) return
+        if (signal.aborted) return
         try {
-          const data = await load()
-          if (current) setResult({ key, data })
+          const data = await load(signal)
+          if (!signal.aborted) setResult({ key, poll, data })
         } catch (error) {
-          if (current) setResult({ key, error: explain(error) })
+          if (!signal.aborted) setResult({ key, poll, error: explain(error) })
         }
       })
     }
-    return () => { current = false }
-  }, [key])
+    return () => controller.abort()
+  }, [key, poll])
   const value = result?.key === key ? result : undefined
-  return { data: value?.data, error: value?.error, busy: key !== false && !value,
-    refresh: () => setRevision(n => n + 1) }
+  const busy = key !== false && value?.poll !== poll
+  useEffect(() => {
+    // Arm only after success; never queue requests behind a slow or denied read.
+    if (!automatic || busy || !value || value.error) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setPoll(n => n + 1)
+    }, 25_000 + Math.random() * 5_000)
+    return () => window.clearInterval(timer)
+  }, [automatic, busy, value])
+  return { data: value?.data, error: value?.error, busy, refresh: () => setRevision(n => n + 1) }
 }
 
 export function ReadState({ read }: { read: ReturnType<typeof useRead> }) {
   if (read.error) return <div className="problem" role="alert">{read.error}
     <button className="link" onClick={read.refresh} type="button">Try again</button>
   </div>
-  return read.busy ? <p role="status">Checking the proxy…</p> : null
+  return read.busy && read.data === undefined ? <p role="status">Checking the proxy…</p> : null
 }
 
 export function OwnerNote() {

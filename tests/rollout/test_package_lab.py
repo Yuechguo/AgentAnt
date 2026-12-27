@@ -18,7 +18,7 @@ class Package(unittest.TestCase):
         self.enterContext(patch("ops.package_client.platform.machine", return_value="x86_64"))
         self.release = self.root / "target/release"
         self.add("Cargo.toml", '[workspace.package]\nversion="0.1.0"')
-        self.add("docs/ready/versions.lock", '[lab]\nmigration="0016_answer_evidence"')
+        self.add("docs/ready/versions.lock", '[lab]\nmigration="0020_federation"')
         for name in ("deploy/run_lab.py", "deploy/lab.md", *FIXTURES):
             self.add(name)
         for name in GRANTS:
@@ -53,6 +53,11 @@ class Package(unittest.TestCase):
         with tarfile.open(output) as archive:
             manifest = json.load(archive.extractfile("agentant-lab/lab-manifest.json"))
             self.assertTrue(manifest["synthetic_only"])
+            self.assertEqual(manifest["migration"], "0020_federation")
+            for name in ("notifications", "registry", "workflows", "federation"):
+                self.assertIn(f"tests/lab/grants/{name}.sql", manifest["files"])
+            for name in ("service", "runtime", "weekly"):
+                self.assertIn(f"examples/fde/{name}.json", manifest["files"])
             self.assertTrue(manifest["files"]["bin/agentant"]["executable"])
             download = manifest["files"][f"{CONSOLE}/install/agentant"]
             self.assertEqual(download["sha256"], manifest["files"]["bin/agentant"]["sha256"])

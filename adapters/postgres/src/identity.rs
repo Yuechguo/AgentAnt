@@ -1,13 +1,15 @@
-//! The lab issuer, a human login and a group-scoped session use three separate
-//! credential stores. Only the human login can change group membership.
+//! The upstream proof, Owner login and group session are distinct credentials.
+//! Only a human login can change group membership.
 
+mod federation;
 mod membership;
 
 use super::{Database, Tx, db_error};
 use ant_application::{
     Error, Hash, Result, SessionKey,
     identity::{
-        Action, Command, Groups, IdentityStore, Intent, Invitation, Membership, Outcome, Receipt,
+        Action, Command, Credential, Groups, IdentityStore, Intent, Invitation, Membership,
+        Outcome, Receipt,
     },
     reads::Binding,
 };
@@ -19,10 +21,12 @@ use uuid::Uuid;
 struct Account {
     workspace_id: String,
     owner_id: String,
-    // Absent only when exchanging a synthetic issuer proof for a login.
+    // Absent only when exchanging a proof for a login.
     login_id: Option<Uuid>,
     device_id: Option<String>,
     expires_at: i64,
+    // Set only by a verified external exchange, not by the HTTP caller.
+    federation_id: Option<Uuid>,
 }
 
 #[derive(FromRow)]
@@ -35,7 +39,8 @@ struct Previous {
 
 async fn login(tx: &mut Tx, key: &SessionKey) -> Result<Option<Account>> {
     sqlx::query_as(
-        "SELECT workspace_id,owner_id,login_id,device_id,floor(extract(epoch FROM expires_at))::bigint AS expires_at
+        "SELECT workspace_id,owner_id,login_id,device_id,NULL::uuid AS federation_id,
+                floor(extract(epoch FROM expires_at))::bigint AS expires_at
            FROM current_logins WHERE token_hash=$1 FOR SHARE",
     )
     .bind(key.digest())
@@ -64,7 +69,7 @@ async fn lock_account(tx: &mut Tx, key: &SessionKey, proof: bool) -> Result<Acco
         return login(tx, key).await?.ok_or(Error::Unauthenticated);
     }
     sqlx::query_as(
-        "SELECT workspace_id,owner_id,NULL::uuid AS login_id,NULL::text AS device_id,
+        "SELECT workspace_id,owner_id,NULL::uuid AS login_id,NULL::text AS device_id,NULL::uuid AS federation_id,
                 floor(extract(epoch FROM expires_at))::bigint AS expires_at
            FROM login_proofs WHERE token_hash=$1 AND expires_at>clock_timestamp()",
     )
@@ -77,10 +82,24 @@ async fn lock_account(tx: &mut Tx, key: &SessionKey, proof: bool) -> Result<Acco
 
 #[async_trait]
 impl IdentityStore for Database {
-    async fn apply(&self, key: &SessionKey, intent: Intent) -> Result<Outcome> {
+    async fn apply_as(&self, credential: Credential, intent: Intent) -> Result<Outcome> {
         let mut tx = self.0.begin().await.map_err(db_error)?;
         let command = intent.command();
-        let actor = lock_account(&mut tx, key, matches!(command, Command::Login { .. })).await?;
+        let actor = match credential {
+            Credential::Local(key) => {
+                lock_account(&mut tx, &key, matches!(command, Command::Login { .. })).await?
+            }
+            Credential::Introspected {
+                issuer,
+                subject_hash,
+                expires_at,
+            } => {
+                if !matches!(command, Command::Login { .. }) {
+                    return Err(Error::Unauthenticated);
+                }
+                federation::lock_subject(&mut tx, &issuer, subject_hash, expires_at).await?
+            }
+        };
         if let Some(receipt) = actor
             .previous(
                 &mut tx,
@@ -364,8 +383,9 @@ impl Account {
     async fn issue_login(&self, tx: &mut Tx, device: &str) -> Result<Outcome> {
         let (token, key) = fresh_token()?;
         let (login_id, expires_at) = sqlx::query_as::<_, (Uuid, i64)>(
-            "INSERT INTO owner_logins (workspace_id,owner_id,device_id,token_hash,expires_at)
-             VALUES ($1,$2,$3,$4,least(to_timestamp($5),clock_timestamp()+interval '1 hour'))
+            "INSERT INTO owner_logins (workspace_id,owner_id,device_id,token_hash,expires_at,federation_id)
+             SELECT $1,$2,$3,$4,least(to_timestamp($5),clock_timestamp()+interval '1 hour'),$6
+              WHERE to_timestamp($5)>clock_timestamp()
              RETURNING login_id,floor(extract(epoch FROM expires_at))::bigint",
         )
         .bind(&self.workspace_id)
@@ -373,9 +393,11 @@ impl Account {
         .bind(device)
         .bind(key.digest())
         .bind(self.expires_at as f64)
-        .fetch_one(&mut **tx)
+        .bind(self.federation_id)
+        .fetch_optional(&mut **tx)
         .await
-        .map_err(db_error)?;
+        .map_err(db_error)?
+        .ok_or(Error::Unauthenticated)?;
         Ok(Outcome {
             receipt: Receipt::LoggedIn {
                 login_id,

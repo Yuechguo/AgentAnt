@@ -1,17 +1,61 @@
 use super::{Database, Tx, db_error};
-use ant_application::{Error, Result};
+use ant_application::{Error, Hash, Result};
 use ant_ports::{Adapter, AdapterInfo, Call, Capability, INTERFACE_VERSION, NotificationSink};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
 use sqlx::postgres::PgListener;
 use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
-use tokio::sync::watch;
 use uuid::Uuid;
 
 const CHANNEL: &str = "ant_wakeup";
 const OUTBOX: &str = "event_outbox";
 const PUBLISHER: &str = "ant_worker";
 const BATCH: usize = 128;
+const PREFIX: &str = "v1:";
+const MAX_PAYLOAD: usize = PREFIX.len() + (BATCH * size_of::<Hash>()).div_ceil(3) * 4;
+const _: () = assert!(MAX_PAYLOAD < 8000);
+
+/// Matches pending_wakeups in 0017. The input is the random binding UUID,
+/// not an agent name, device cursor, session credential or policy revision.
+pub(super) fn route(view_id: Uuid) -> Hash {
+    Sha256::new()
+        .chain_update(b"ant-wakeup-v1:")
+        .chain_update(view_id.as_bytes())
+        .finalize()
+        .into()
+}
+
+/// NOTIFY is visible to other database users. Only carry the sorted set of
+/// opaque routing tags, never event IDs, view IDs, positions or message data.
+fn payload(mut routes: Vec<Vec<u8>>) -> Result<String> {
+    if !(1..=BATCH).contains(&routes.len()) || routes.iter().any(|r| r.len() != size_of::<Hash>()) {
+        return Err(Error::Unavailable);
+    }
+    routes.sort_unstable();
+    routes.dedup();
+    Ok(format!("{PREFIX}{}", STANDARD.encode(routes.concat())))
+}
+
+/// Anyone able to NOTIFY can forge a hint. Only an empty legacy/revocation
+/// signal wakes everyone. Reject malformed or unknown versions as a unit.
+fn dispatch(payload: &str, wake: impl FnOnce(Option<&[Hash]>)) {
+    if payload.is_empty() {
+        wake(None);
+    } else if payload.len() <= MAX_PAYLOAD
+        && let Some(encoded) = payload.strip_prefix(PREFIX)
+        && let Ok(bytes) = STANDARD.decode(encoded)
+    {
+        let (routes, tail) = bytes.as_chunks::<32>();
+        if tail.is_empty()
+            && (1..=BATCH).contains(&routes.len())
+            && routes.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            wake(Some(routes));
+        }
+    }
+}
 
 /// The synchronous port stages a transaction-local write set. The recipient is
 /// the proxies' channel, never a mailbox. Only `commit` can publish this batch.
@@ -60,21 +104,27 @@ impl WakeupBatch {
         let ids = self.0.into_inner();
         if !ids.is_empty() {
             call.check().map_err(sink_error)?;
-            let marked = sqlx::query(
-                "UPDATE event_outbox SET hinted_at=clock_timestamp()
-                  WHERE event_id=ANY($1) AND hinted_at IS NULL",
+            // Read only the pending projection for the rows we locked. A
+            // missing route or suppressed update must roll back the batch.
+            let routes = sqlx::query_scalar::<_, Vec<u8>>(
+                "UPDATE event_outbox e SET hinted_at=clock_timestamp()
+                   FROM public.pending_wakeups w
+                  WHERE w.event_id=ANY($1) AND e.event_id=w.event_id AND e.hinted_at IS NULL
+                  RETURNING w.route",
             )
             .bind(&ids)
-            .execute(&mut *tx)
+            .fetch_all(&mut *tx)
             .await
             .map_err(db_error)?;
-            if marked.rows_affected() != ids.len() as u64 {
+            if routes.len() != ids.len() {
                 return Err(Error::Unavailable);
             }
             // PostgreSQL delivers NOTIFY only on commit. A failed publish or
             // cancellation rolls the markers back along with the wake-up.
-            sqlx::query("SELECT pg_notify($1, '')")
+            call.check().map_err(sink_error)?;
+            sqlx::query("SELECT pg_notify($1, $2)")
                 .bind(CHANNEL)
+                .bind(payload(routes)?)
                 .execute(&mut *tx)
                 .await
                 .map_err(db_error)?;
@@ -143,37 +193,23 @@ impl Database {
         Ok(())
     }
 
-    /// One listener per proxy, not per session. Coalescing wake-ups is safe:
-    /// every subscriber reads durable events with its own authorized cursor.
-    pub fn wakeups(&self) -> watch::Receiver<()> {
-        let pool = self.0.clone();
-        let (tx, rx) = watch::channel(());
-        tokio::spawn(async move {
-            while !tx.is_closed() {
-                if let Ok(mut pg) = PgListener::connect_with(&pool).await
-                    && pg.listen(CHANNEL).await.is_ok()
-                {
-                    // Make the reconnect boundary explicit, even on an IO error.
-                    pg.eager_reconnect(false);
-                    // Catch up after LISTEN is effective, including reconnects.
-                    tx.send_replace(());
-                    loop {
-                        tokio::select! {
-                            _ = tx.closed() => return,
-                            result = pg.try_recv() => match result {
-                                Ok(Some(_)) => { tx.send_replace(()); }
-                                Ok(None) | Err(_) => break,
-                            }
-                        }
-                    }
-                }
-                tokio::select! {
-                    _ = tx.closed() => return,
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => (),
+    /// One listener per proxy. None requests a full catch-up; targeted hints
+    /// are not grants. Drop this future when the proxy begins draining.
+    pub async fn listen_wakeups(&self, wake: impl Fn(Option<&[Hash]>)) {
+        loop {
+            if let Ok(mut pg) = PgListener::connect_with(&self.0).await
+                && pg.listen(CHANNEL).await.is_ok()
+            {
+                // Make the reconnect boundary explicit, even on an IO error.
+                pg.eager_reconnect(false);
+                // Catch up after LISTEN is effective, including reconnects.
+                wake(None);
+                while let Ok(Some(notification)) = pg.try_recv().await {
+                    dispatch(notification.payload(), &wake);
                 }
             }
-        });
-        rx
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 }
 
@@ -182,6 +218,46 @@ mod tests {
     use super::*;
     use ant_ports::Error as PortError;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn wire_is_a_bounded_set_of_binding_tags() {
+        let view = Uuid::new_v4();
+        let tag = route(view);
+        let repeated = payload(vec![tag.to_vec(); BATCH]).unwrap();
+        assert!(!repeated.contains(&view.to_string()));
+        let mut seen = Vec::new();
+        dispatch(&repeated, |tags| seen.extend_from_slice(tags.unwrap()));
+        assert_eq!(seen, [tag]);
+
+        let batch: Vec<_> = (0..BATCH).map(|i| vec![i as u8; 32]).collect();
+        let full = payload(batch.into_iter().rev().collect()).unwrap();
+        assert_eq!(full.len(), MAX_PAYLOAD);
+        seen.clear();
+        dispatch(&full, |tags| seen.extend_from_slice(tags.unwrap()));
+        assert_eq!(seen.len(), BATCH);
+        assert_eq!(seen[0], [0; 32]);
+        assert_eq!(seen[BATCH - 1], [(BATCH - 1) as u8; 32]);
+        for bad in [vec![], vec![vec![0; 31]], vec![tag.to_vec(); BATCH + 1]] {
+            assert!(payload(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn only_an_empty_legacy_hint_dispatches_as_broadcast() {
+        let mut broadcast = false;
+        dispatch("", |routes| broadcast = routes.is_none());
+        assert!(broadcast);
+        for bad in [
+            "v1:".to_owned(),
+            "v1:cache-b".to_owned(),
+            format!("v2:{}", STANDARD.encode([0; 32])),
+            format!("v1:{}", STANDARD.encode([0; 33])),
+            format!("v1:{}", STANDARD.encode([0; 64])),
+            format!("v1:{}", STANDARD.encode([0; 32 * (BATCH + 1)])),
+        ] {
+            dispatch(&bad, |_| panic!("invalid payload was dispatched"));
+        }
+    }
 
     #[test]
     fn sink_checks_capability_identity_deadline_and_cancellation_before_staging() {

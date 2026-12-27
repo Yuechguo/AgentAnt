@@ -67,14 +67,16 @@ FEATURES = [
     "direct_messages", "inbox", "claim", "resolve", "events", "identity",
     "group_messages", "task_messages", "message_threads",
     "receipts", "tasks", "knowledge", "contexts", "bootstrap", "library",
-    "experts", "model_controls", "pinned_references", "audit",
+    "experts", "model_controls", "pinned_references", "audit", "registry", "workflows",
 ]
 # Do not export a partial API that still advertises all the capabilities.
-REQUIRED_PARTS = {"contexts", "experts", "knowledge", "library", "models", "receipts", "tasks"}
+REQUIRED_PARTS = {"contexts", "experts", "knowledge", "library", "models", "receipts", "tasks",
+                  "registry", "workflows"}
 MIGRATIONS = (
     "0001_collaboration", "0002_identity", "0003_jobs", "0004_mail", "0005_flow", "0006_knowledge",
     "0007_tasks", "0008_receipts", "0009_contexts", "0010_experts", "0011_library", "0012_models",
     "0013_references", "0014_limits", "0015_follow", "0016_answer_evidence",
+    "0017_notifications", "0018_registry", "0019_workflows", "0020_federation",
 )
 
 # Production edges only. A new workspace member requires an explicit decision
@@ -303,7 +305,7 @@ def check_public(doc, ops):
     require(discovery.is_valid(sample("capabilities")) and sample("capabilities")["features"] == FEATURES
             and doc["components"]["schemas"]["Capabilities"]["properties"]["features"]["examples"] == [FEATURES],
             "Unexpected public features")
-    for scheme in ("syntheticProof", "ownerBearer", "syntheticBearer"):
+    for scheme in ("syntheticProof", "ownerBearer", "syntheticBearer", "runtimeBearer"):
         auth = doc["components"]["securitySchemes"][scheme]
         require(auth["type"] == "http" and auth["scheme"] == "bearer", f"Wrong authentication: {scheme}")
 
@@ -317,6 +319,9 @@ def check_public(doc, ops):
             security = [{"ownerBearer": []}]
         elif name in {"groups", "resolve"}:
             security = [{"ownerBearer": []}, {"syntheticBearer": []}]
+        elif name in {"runtime_heartbeat", "runtime_queue", "runtime_request", "runtime_action"}:
+            require(path.startswith("/ant/v1/groups/{g}/runtime/{service}/"), "Workload credential scope")
+            security = [{"syntheticBearer": []}, {"runtimeBearer": []}]
         else:
             security = [{"syntheticBearer": []}]
         require(op.get("security", doc["security"]) == security, f"Wrong bearer scope: {name}")

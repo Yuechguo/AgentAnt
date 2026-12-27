@@ -1,0 +1,278 @@
+paths:
+  /ant/v1/groups/{g}/registry:
+    get:
+      operationId: registry_directory
+      description: Exact filters on discoverable revisions. No descriptions, schemas, pins, ACL lists or usage counters.
+      parameters:
+        - &group {$ref: '#/components/parameters/Group'}
+        - {name: capability, in: query, schema: &id {$ref: '#/components/schemas/Identifier'}}
+        - {name: kind, in: query, schema: &kind {$ref: '#/components/schemas/RegistryKind'}}
+        - {name: role, in: query, schema: *id}
+        - &after {name: after, in: query, schema: &uuid {$ref: '#/components/schemas/UUID'}}
+      responses:
+        '200':
+          description: UUID order, scoped to the current viewer and both live asset permissions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [services, next_cursor]
+                properties:
+                  services:
+                    type: array
+                    maxItems: 50
+                    items:
+                      allOf: [{$ref: '#/components/schemas/RegistryMetadata'}]
+                      unevaluatedProperties: false
+                  next_cursor: &cursor {$ref: '#/components/schemas/NullableUUID'}
+        default: &error {$ref: '#/components/responses/Error'}
+    post:
+      operationId: publish_registry
+      description: Owner confirms an immutable revision and exact current membership epochs. Read and invoke default to deny.
+      parameters:
+        - *group
+        - &key {$ref: '#/components/parameters/Key'}
+        - &owner
+          name: X-Owner-Authorization
+          in: header
+          required: true
+          description: Current login of the provider Agent's Owner.
+          schema: {type: string, pattern: '^Bearer [!-~]{32,256}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegistryPublish'}
+      responses:
+        '200':
+          description: A new revision UUID. Registration neither executes a tool nor changes a source ACL.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [service_id, status]
+                properties: {service_id: *uuid, status: {const: published}}
+        default: *error
+
+  /ant/v1/groups/{g}/registry/access:
+    get:
+      operationId: registry_access
+      description: Provider session only. Approved records include the initial allowlists and can be revoked by request ID.
+      parameters:
+        - *group
+        - {name: status, in: query, schema: {enum: [pending, approved], default: pending}}
+        - *after
+      responses:
+        '200':
+          description: Active revisions and current requesters only, ordered by request UUID.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests, next_cursor]
+                properties:
+                  requests:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [request_id, service_id, requester_id, requester_epoch, permission, status]
+                      properties:
+                        request_id: *uuid
+                        service_id: *uuid
+                        requester_id: *id
+                        requester_epoch: {type: integer, minimum: 1}
+                        permission: {enum: [discover, read, invoke]}
+                        status: {enum: [pending, approved]}
+                  next_cursor: *cursor
+        default: *error
+  /ant/v1/groups/{g}/registry/access/{request}:
+    post:
+      operationId: decide_registry_access
+      description: Provider Owner approves or denies one pending permission, or permanently revokes one approved grant for this revision and membership epoch.
+      parameters:
+        - *group
+        - {name: request, in: path, required: true, schema: *uuid}
+        - *key
+        - *owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties: {action: {enum: [approve, deny, revoke]}}
+      responses:
+        '200':
+          description: Decision receipt without the requester or asset.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [request_id, status]
+                properties: {request_id: *uuid, status: {enum: [approved, denied, revoked]}}
+        default: *error
+
+  /ant/v1/groups/{g}/registry/{service}:
+    get:
+      operationId: registry_service
+      description: Provider or explicitly approved reader. Invoke alone is not read permission.
+      parameters: [*group, &service {name: service, in: path, required: true, schema: *uuid}]
+      responses:
+        '200':
+          description: Exact descriptor without allowlists, credentials or asset contents.
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf: [{$ref: '#/components/schemas/RegistryMetadata'}]
+                unevaluatedProperties: false
+                required: [description, input_schema, output_schema, hourly_limit, replay_safe, asset]
+                properties:
+                  description: &description
+                    type: string
+                    minLength: 1
+                    maxLength: 2048
+                    pattern: '^(?=[\s\S]*\S)[^\u0000]+$'
+                    description: Non-blank plain description, up to 2048 decoded UTF-8 bytes.
+                  input_schema: &fields {$ref: '#/components/schemas/RegistryFields'}
+                  output_schema: *fields
+                  hourly_limit: &limit {type: integer, minimum: 1, maximum: 10000, default: 60}
+                  replay_safe: &replay {type: boolean, default: false}
+                  asset: &asset
+                    oneOf: [{$ref: '#/components/schemas/AssetRef'}, {type: 'null'}]
+                  can_read: {const: true}
+        default: *error
+    delete:
+      operationId: withdraw_registry
+      description: Provider Owner withdraws this revision, even if the pinned source has become unavailable.
+      parameters: [*group, *service, *key, *owner]
+      responses:
+        '200':
+          description: Withdrawal receipt. This UUID is never redirected to another revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [service_id, status]
+                properties: {service_id: *uuid, status: {const: withdrawn}}
+        default: *error
+  /ant/v1/groups/{g}/registry/{service}/access:
+    post:
+      operationId: request_registry_access
+      description: Ask for one permission on an already discoverable service. No automatic grant.
+      parameters: [*group, *service, *key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [permission]
+              properties: {permission: {enum: [read, invoke]}}
+      responses:
+        '200':
+          description: Submission receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [request_id, status]
+                properties: {request_id: *uuid, status: {const: pending}}
+        default: *error
+  /ant/v1/groups/{g}/registry/{service}/heartbeat:
+    post:
+      operationId: registry_heartbeat
+      description: Provider Agent session only. Fresh for 60 seconds; replaying a key never renews presence.
+      parameters: [*group, *service, *key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accepting, load]
+              properties:
+                accepting: {type: boolean}
+                load: &load {type: integer, minimum: 0, maximum: 100}
+      responses:
+        '200':
+          description: Heartbeat receipt, not a lease.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [service_id, status]
+                properties: {service_id: *uuid, status: {const: recorded}}
+        default: *error
+
+components:
+  schemas:
+    RegistryKind:
+      enum: [knowledge, skill, dataset, tool, model, compute, expertise]
+    RegistryFields:
+      description: A flat map of exact required field names to scalar types. No nested JSON Schema.
+      type: object
+      minProperties: 1
+      maxProperties: 16
+      propertyNames: *id
+      additionalProperties: {enum: [string, integer, number, boolean]}
+    RegistryPublish:
+      type: object
+      additionalProperties: false
+      required: [capability, version, kind, description, input_schema, output_schema]
+      properties:
+        role: &role
+          description: Display and search label only; never a group authority.
+          oneOf: [*id, {type: 'null'}]
+        capability: *id
+        version: *id
+        kind: *kind
+        description: *description
+        mode: &mode {enum: [interactive, autonomous, delegated], default: interactive}
+        discoverers:
+          description: Omitted or null allows group discovery. An array limits discovery to these members plus the provider. Readers and callers must then be subsets.
+          type: [array, 'null']
+          uniqueItems: true
+          maxItems: 32
+          items: *id
+        readers: &members
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: *id
+          default: []
+        callers: *members
+        input_schema: *fields
+        output_schema: *fields
+        hourly_limit: *limit
+        replay_safe: *replay
+        asset: *asset
+    RegistryMetadata:
+      type: object
+      required: [service_id, agent_id, role, capability, version, kind, mode, online, accepting, load, can_read, can_invoke]
+      properties:
+        service_id: *uuid
+        agent_id: *id
+        role: *role
+        capability: *id
+        version: *id
+        kind: *kind
+        mode: *mode
+        online: {type: boolean}
+        accepting: {type: boolean}
+        load: *load
+        can_read: {type: boolean}
+        can_invoke: {type: boolean}

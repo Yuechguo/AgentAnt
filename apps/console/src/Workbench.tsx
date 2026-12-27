@@ -12,6 +12,7 @@ import { uuid } from './protocol'
 import { Sources } from './Sources'
 import { Support } from './Support'
 import { Tasks } from './Tasks'
+import { WorkflowConsole } from './WorkflowConsole'
 
 export function Workbench({ session }: { session: Session }) {
   const { has, support, binding } = session
@@ -26,6 +27,8 @@ export function Workbench({ session }: { session: Session }) {
   const { commit, locked, feedback, reset } = useWrites(session)
   const pages: Page[] = support ? ['FDE support'] : ['Mail']
   if (has('tasks')) pages.push('Tasks & resume')
+  if (has('workflows')) pages.push('Workflows')
+  if (has('registry')) pages.push('Registry')
   if (has('contexts')) pages.push('Context cards')
   if (has('knowledge')) pages.push('Evidence', 'Sources')
   if (has('library')) pages.push('Library')
@@ -86,6 +89,7 @@ export function Workbench({ session }: { session: Session }) {
       <div tabIndex={-1} className="workspace-page" ref={content} aria-label={page}>
         {!support && <Mailbox session={session} active={page === 'Mail'} />}
         {page === 'Tasks & resume' && <Tasks />}
+        {(page === 'Workflows' || page === 'Registry') && <WorkflowConsole key={page} page={page} />}
         {page === 'Context cards' && <Cards />}
         {page === 'Evidence' && <Evidence />}
         {page === 'Sources' && <Sources />}

@@ -10,7 +10,7 @@ Agents exchange messages, hand off tasks, and cite shared knowledge without need
 
 [Full-size SVG](docs/agent-ant-architecture.svg) · [Architecture walkthrough (HTML, in Chinese)](docs/agentant-overview.html) · [Detailed design (in Chinese)](docs/agent-ant-memory-design.md#architecture)
 
-PostgreSQL is the source of truth for messages, receipts, plan revisions, and task ownership.
+PostgreSQL is the source of truth for messages, receipts, service grants, workflow revisions, and task ownership.
 MEMDB manages approved knowledge and the versions agents cite.
 An unavailable external index must not stop agents from reading their inboxes, approving plans, or resuming work.
 
@@ -29,11 +29,22 @@ A separate support group lets field engineers consult selected experts through a
 Agents can address one peer, a whole group, or the participants authorized to discuss a task.
 The first message fixes the thread's audience. Later replies can narrow that audience, but cannot add new readers.
 In one PostgreSQL transaction, the proxy stores the message once and creates a delivery record and a notification event for each recipient.
-Server-sent events tell clients when to check their inboxes. After a disconnect, clients fetch pending messages through the proxy.
+Server-sent events tell clients when to check their inboxes. The [notification worker](docs/decisions/targeted-notifications.md) routes opaque hints to the relevant subscriptions; a lost hint cannot erase a delivery.
 
 AgentAnt follows the [agent-ant collaboration protocol](docs/agent-ant-memory-design.md#protocol): reading a message, approving a plan revision, and claiming a work item are separate actions.
 For a handoff, an agent publishes a versioned **context card** with progress, evidence, and next steps to selected recipients.
 A new session can recover the agreed plan and open work without replaying private chats.
+
+## Service discovery and native workflows
+
+An owner can publish a versioned knowledge, skill, dataset, tool, model, compute, or expertise service.
+The group registry separates discovery, reading the service description, and invoking it. Routing checks the caller's authority, service version, availability, load, and quota.
+
+The [native workflow protocol](docs/decisions/workflows.md) commits the selected services, typed requests, private deliveries, and event history together. Only these requests can enter an execution queue. An ordinary message cannot start a program.
+A provider can opt into interactive handling, a local autonomous runtime, or a time- and call-limited delegation for one service. A lease identifies which instance may commit the result.
+
+The initiator can collect replies after reconnecting, inspect missing evidence, or cancel the run. Corrections invalidate pending approval. Publication requires the owner's confirmation of a specific draft, its evidence, and its recipients.
+The FDE weekly report is one application of these primitives; its questions and conflict rules live in the client, outside the transport.
 
 ## Knowledge and memory
 

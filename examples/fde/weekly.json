@@ -1,0 +1,5 @@
+{
+  "period": "2026-W52",
+  "recipients": ["review-c"],
+  "timeout_seconds": 90
+}

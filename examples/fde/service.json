@@ -1,0 +1,12 @@
+{
+  "capability": "fde.cpm",
+  "version": "v1",
+  "kind": "expertise",
+  "description": "合成 FDE 周报：按周次与字段回答一项交付问题",
+  "mode": "autonomous",
+  "discoverers": ["route-a"],
+  "readers": ["route-a"],
+  "callers": ["route-a"],
+  "input_schema": {"field": "string", "period": "string"},
+  "output_schema": {"answer": "string"}
+}

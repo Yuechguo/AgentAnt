@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: AgentAnt collaboration API (isolated draft)
+  title: AgentAnt collaboration API
   version: 0.1.0
   description: |
-    Synthetic identities and data only. Identifiers select targets, not permissions.
+    The default lab uses synthetic identities. Identifiers select targets, not permissions.
     Clients may ignore new optional fields. Never automatically replay a write.
     Use the original Idempotency-Key to resolve uncertain commands. Owner commands
     are keyed by Owner and action, agent commands by their original scope and target.
@@ -314,8 +314,10 @@ paths:
         belong to that thread. Replies inherit any task restriction. Task
         discussion grants are independent of permission to claim work.
 
-        Group and task sends exclude the sender. Direct self-send and audiences
-        of more than 100 recipients return 400; never split or truncate a send.
+        Group and task sends exclude the sender. Direct self-send and new sends
+        exceeding the configured recipient limit (default 100, maximum 1024)
+        return 400; never split or truncate a send. Lowering the limit does
+        not shrink the audience of a previously committed receipt or replay.
         Recheck authorization for every selected recipient. An empty audience
         or an unauthorized or invisible target, thread or parent returns 404.
         Reject the entire send if any selected target is invalid. Reusing the
@@ -467,7 +469,7 @@ components:
     syntheticProof:
       type: http
       scheme: bearer
-      description: Pre-provisioned synthetic user proof for login only.
+      description: Login-only proof, from the configured identity provider or isolated lab.
     ownerBearer:
       type: http
       scheme: bearer
@@ -475,7 +477,11 @@ components:
     syntheticBearer:
       type: http
       scheme: bearer
-      description: Isolated agent session token. Cannot authorize Owner commands.
+      description: Agent session token. Cannot authorize Owner commands.
+    runtimeBearer:
+      type: http
+      scheme: bearer
+      description: Expiring workload grant for a single delegated service, never an Agent or Owner session.
   parameters:
     Group:
       name: g
@@ -528,7 +534,7 @@ components:
             - [direct_messages, inbox, claim, resolve, events, identity,
                group_messages, task_messages, message_threads,
                receipts, tasks, knowledge, contexts, bootstrap, library,
-               experts, model_controls, pinned_references, audit]
+               experts, model_controls, pinned_references, audit, registry, workflows]
     UnixSeconds:
       type: integer
       format: int64

@@ -20,9 +20,10 @@ FIXTURES = (
     "tests/lab/sandbox.py", "tests/lab/loopback.py", "tests/lab/model_lab.py", "tests/lab/support_lab.py",
     "tests/lab/seed.sql", "tests/lab/jobs.sql",
     "tests/fixtures/svc-results/full/summary.json", "tests/fixtures/svc-results/steady/summary.json",
+    "examples/fde/service.json", "examples/fde/runtime.json", "examples/fde/weekly.json",
 )
-GRANTS = ("contexts", "experts", "flow", "knowledge", "library", "limits", "models", "receipts",
-          "references", "tasks")
+GRANTS = ("contexts", "experts", "federation", "flow", "knowledge", "library", "limits", "models",
+          "notifications", "receipts", "references", "registry", "tasks", "workflows")
 
 
 def members(root, release, arch, version):
