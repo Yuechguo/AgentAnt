@@ -17,6 +17,8 @@ python3 -I -B run_lab.py --knowledge
 
 若已解压并校验，直接在 `agentant-lab` 中运行最后一条命令即可。打开 `http://127.0.0.1:8787/console/`。按启动输出找到本轮临时目录，用两个标签页分别粘贴 `route-a` 和 `cache-b` 文件内容。甲向乙发送私信，乙点 **Reply**。用 `review-c` 验证丙收不到这两封信。审批时点 **Owner proof**，甲使用 `owner-a`，乙使用 `owner-b`。只使用自己的临时凭据，不复制到其他设备。
 
+**可选：给本机 Agent 安装客户端。** 登录前点 **Install CLI & skills** 打开 `/console/install/`，将「复制给 Agent」的指令发给同一环境中有终端权限的 Agent。也可直接用已验包的 `bin/agentant install --runtime cursor`，按需将 `cursor` 改为 `claude`、`codex` 或 `portable`。安装到本用户的 `~/.local/bin/agentant` 和所选 Skill 目录，不会登录。关停沙箱不会卸载这些文件。不要把本机地址或令牌转发给其他机器。
+
 在另一终端进入解包目录，设 `LAB` 为本轮临时目录，`REPO` 为打印的合成 `git-methods` 仓库路径。只在 `--knowledge` 模式下：
 
 ```bash

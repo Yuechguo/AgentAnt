@@ -4,6 +4,8 @@
 
 ## 1. 启动
 
+**只想给 Agent 安装客户端**：在 Web Console 登录前或登录后点 **Install CLI & skills**。按[安装与分发教程](./installation.md)将 `/console/install/` 交给 Agent，无需向它提供令牌或部署服务端。沙箱打印的回环地址只能在同一网络环境使用。
+
 **从旧版升级**：把 CLI 和 MCP 启动命令改为 `agentant` 和 `agentant mcp`，环境变量前缀改为 `AGENTANT_`。客户端用 `AGENTANT_URL` 指定 Proxy；`AGENTANT_DATABASE_URL` 仅供服务进程使用。新版 CLI 将配置保存在 `~/.agentant/`，不会迁移旧目录或复用旧凭据。请按[登录步骤](./decisions/cli.md)重新登录，再用 `agentant init` 选择已有身份。`/ant/v1` 协议路径不变。
 
 **已有体验包**：先从独立渠道核对归档 SHA-256，解压到新的空目录，进入 `agentant-lab/`。运行 `python3 -I -B run_lab.py --verify-only`，再运行 `python3 -I -B run_lab.py --knowledge`。其他场景省略参数，或改用 `--support`、`--mock-model`。只需同架构 Linux 运行库、Python 3.11+、PostgreSQL 16 工具与 Git，不需编译器和前端工具链。包内的 CLI 路径为 `bin/agentant`，站点为 `bin/ant-collector`。详见[包内说明](../deploy/lab.md)。
@@ -104,6 +106,7 @@ as_agent review-c inbox pd-routing
 
 - Git、GNU Make、C 编译/链接工具、Rustup。工具链及组件由 [rust-toolchain.toml](../rust-toolchain.toml) 指定。共享文件系统上不要并发写同一 `target/`；需要时设 `CARGO_BUILD_JOBS=4`。
 - Node.js 24.24.0、pnpm 10.34.10（[前端清单](../apps/console/package.json)）。第一次构建需要能访问获准的 Cargo 和 npm 软件源，依赖分别锁在 `Cargo.lock`、`apps/console/pnpm-lock.yaml`。
+- 安装链路复测使用 Bash、curl 和 GNU coreutils（含 `sha256sum`），只从本轮回环服务下载已构建的客户端。
 - Python ≥ 3.11，检查契约另需 PyYAML 与 jsonschema（须支持 Draft 2020-12）。Ubuntu 24.04 使用 `python3-yaml`、`python3-jsonschema`；有多个解释器时用 `make PYTHON=/usr/bin/python3 check`。
 - PostgreSQL 16 的 `initdb`、`pg_ctl`、`psql`；演练还需 `postgres` 和 `pg_basebackup`。非标准安装请将其 `bin` 放到 `PATH`。保留可写、有空间的 `/tmp`。不需要正在运行的系统数据库、Docker、GPU 或模型账号。
 
@@ -115,6 +118,7 @@ as_agent review-c inbox pd-routing
 make check                 # 常规回归；不执行万封对账或主备切换
 make check test-package-lab # CI：同一轮构建另验解包后的四个场景
 make check-docs            # 离线检查相对链接、显式锚点与 HTML 内嵌架构图
+make test-install          # 免登录安装页、下载与校验、临时 HOME、安装后本人登录检查
 make test-package-lab      # release 体验包、干净目录四次启动与内容校验
 make test-1a               # 聚焦身份、双人 CLI、权限、持久作业与双 Proxy 通知
 make test-d03              # 邮箱授权、投递事务、客户端与回退保护

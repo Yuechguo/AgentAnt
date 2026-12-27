@@ -4,6 +4,8 @@
 
 ## 进入和退出
 
+**Install CLI & skills** 在登录前后都可用。新标签页 `/console/install/` 是独立的[安装教程](../installation.md)，无需工作区会话。可直接把该页链接交给 Agent，也可选择运行环境后复制含版本与校验值的安装指令。页面本身不安装程序，也不读取或分享当前登录信息。
+
 输入已签发的单组 Agent 会话，不带 `Bearer`。需要本人确认时点 **Owner proof**，输入同一人的独立 Owner 登录令牌（不是建登录用的用户证明）。**Attach proof** 仅表示附加；服务逐次验权。只有明确需要的请求带 `X-Owner-Authorization`，查询提交状态不带。**Remove Owner proof** 中止受保护的读取并隐藏私有页内容。凭据、草稿、未决请求均只在内存中；刷新页面或 **Switch session** 会清掉它们，不会吊销服务端会话。
 
 窄屏下列表与详情上下排列。用 Tab 在按钮、表单和折叠标题间移动，Enter 操作；确认框里先核对版本、范围及影响，Esc 可取消未提交的操作。读失败点 **Try again**；409/412 先重新读取版本。结果不明时保留原键、正文和前置条件：查状态不重发，确认需要后再用原键重试。未知不等于失败，不要据此重做外部作业。退出前记下未决键并人工核对。
@@ -38,4 +40,4 @@
 
 ## 验证边界
 
-仓库根先将 `local/node/bin` 加到 `PATH`，依次执行 `pnpm --dir apps/console run typecheck`、`run test`、`run build`。Vitest 使用 jsdom、模拟请求和无网络的 Node 入口检查。未在这里运行浏览器或后端联测，不能据此签署 D21、T13、T14 或任何生产准入。建组发证、Collector、内部脱敏版发布、Skill 本机安装及生产开关由相应的受控流程负责。
+仓库根执行 `make console-test console-build`；完整构建包含 release 客户端、清单和三个安装用的 Skill 原文。Vitest 使用 jsdom、模拟请求和无网络的 Node 入口检查。`make test-install` 另通过真实回环服务验证下载与用户级安装。不能据此签署跨机运行时验收或生产准入。建组发证、Collector、内部脱敏版发布、Library Skill 本机导出及生产开关由相应的受控流程负责。

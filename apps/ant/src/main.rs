@@ -2,6 +2,7 @@ mod bell;
 mod discovery;
 mod extensions;
 mod identity;
+mod install;
 mod local_memory;
 mod mail;
 mod mcp;
@@ -27,6 +28,7 @@ enum CliError {
     Client(Error),
     Selection(Vec<Value>),
     Discovery(Value),
+    Install(&'static str, io::ErrorKind),
     Store,
 }
 
@@ -58,6 +60,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Entry {
+    /// Install this CLI and its bundled skills for one runtime, offline and without sudo.
+    Install(install::Install),
     /// Query an explicit private export offline; never connects to a server.
     #[command(subcommand)]
     LocalMemory(local_memory::Offline),
@@ -183,14 +187,11 @@ fn resolution<T: Serialize>(result: Resolution<T>) -> u8 {
 async fn run(cli: Cli) -> CliResult<u8> {
     let command = match cli.command {
         Entry::Service(command) => command,
-        Entry::LocalMemory(command) => {
-            if cli.selection != Selection::default() {
-                return Err(
-                    Error::InvalidInput("offline commands take no session or server").into(),
-                );
-            }
-            return command.run();
+        _ if cli.selection != Selection::default() => {
+            return Err(Error::InvalidInput("offline commands take no session or server").into());
         }
+        Entry::Install(command) => return command.run(),
+        Entry::LocalMemory(command) => return command.run(),
     };
     let ctx = Context::new(cli.selection)?;
     Ok(match command {
@@ -279,6 +280,26 @@ fn report(error: CliError) -> u8 {
                 })
             );
             return 2;
+        }
+        CliError::Install(target, kind) => {
+            let (exit, code, message) = if kind == io::ErrorKind::AlreadyExists {
+                (
+                    4,
+                    "install_conflict",
+                    "unsafe path or different installation; nothing will be overwritten",
+                )
+            } else {
+                (
+                    5,
+                    "install_failed",
+                    "check ownership, permissions and free space, then rerun the verified installer",
+                )
+            };
+            eprintln!(
+                "{}",
+                json!({"code":code,"target":target,"safe_message":message})
+            );
+            return exit;
         }
         CliError::Store => {
             eprintln!(
@@ -374,6 +395,7 @@ mod tests {
             "ant send g b info --input - --key x --ref git-methods/a@r1",
             "ant bell wait --once --poll",
             "ant antbell who",
+            "ant install --runtime cursor",
             "ant local-memory find --export notes --input -",
             "ant mcp",
         ] {
@@ -385,6 +407,9 @@ mod tests {
             "ant task agree t --key x",
             "ant request GET /me",
             "ant mcp --path /tmp",
+            "ant install",
+            "ant install --runtime ../outside",
+            "ant install --runtime cursor --force",
             "ant local-memory import --export notes --input -",
             "ant memory import --export notes --input -",
             "ant skill install --input - --key x --directory /tmp",

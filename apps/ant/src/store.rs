@@ -153,15 +153,20 @@ pub struct Store {
     origin: String,
 }
 
+pub(super) fn user_home() -> CliResult<(PathBuf, u32)> {
+    let uid = uid()?;
+    let home = PathBuf::from(env::var_os("HOME").ok_or(Error::Authentication)?);
+    check_parents(&home, uid)?;
+    let m = fs::symlink_metadata(&home)?;
+    if m.uid() != uid || m.mode() & 0o022 != 0 {
+        return Err(UNSAFE.into());
+    }
+    Ok((home, uid))
+}
+
 impl Store {
     pub fn open(client: &Client, create_dir: bool) -> CliResult<Self> {
-        let uid = uid()?;
-        let home = PathBuf::from(env::var_os("HOME").ok_or(Error::Authentication)?);
-        check_parents(&home, uid)?;
-        let m = fs::symlink_metadata(&home)?;
-        if m.uid() != uid || m.mode() & 0o022 != 0 {
-            return Err(UNSAFE.into());
-        }
+        let (home, uid) = user_home()?;
         let dir = home.join(".agentant");
         if create_dir
             && let Err(e) = DirBuilder::new().mode(0o700).create(&dir)

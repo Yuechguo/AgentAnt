@@ -30,6 +30,10 @@ code { font: .81rem/1.6 ui-monospace, monospace; user-select: all; }
 header { background: white; border-bottom: 1px solid var(--line); }
 header .wrap { min-height: 72px; }
 .brand { color: var(--green); font-weight: 750; font-size: 1.25rem; letter-spacing: -.035em; }
+.install-link, .onboarding a { color: var(--green); font-weight: 600; text-underline-offset: .2em; }
+.install-link { display: inline-flex; gap: .45rem; align-items: center; font-size: .9rem; padding-block: .6rem; text-decoration: none; }
+.install-link:hover { text-decoration: underline; }
+.onboarding { color: var(--muted); font-size: .9rem; }
 .sandbox {
   padding: 3px 8px;
   color: #88530f;

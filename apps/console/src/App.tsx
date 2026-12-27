@@ -64,7 +64,12 @@ export function App() {
           </svg>
           AgentAnt <span className="sandbox">Sandbox</span>
         </div>
-        {session && <button className="secondary" onClick={() => end()}>{busy ? 'Cancel' : 'Switch session'}</button>}
+        <div className="row">
+          <a className="install-link" href="/console/install/" target="_blank" rel="noopener noreferrer">
+            <Icon name="download" />Install CLI &amp; skills
+          </a>
+          {session && <button className="secondary" onClick={() => end()}>{busy ? 'Cancel' : 'Switch session'}</button>}
+        </div>
       </div>
     </header>
     {session && !busy ? <Workbench session={session} /> :
@@ -83,6 +88,10 @@ export function App() {
           {error && <p role="alert">{error}</p>}
           <button className="primary" disabled={busy} onClick={start}>{busy ? 'Connecting…' : 'Connect'}</button>
           <div className="privacy"><Icon name="lock" />This tab keeps your token in memory only. Reload or switch sessions to clear it and your drafts.</div>
+          <div className="subpanel onboarding">
+            Setting up an agent? <a href="/console/install/" target="_blank" rel="noopener noreferrer">Share the installation guide</a>.
+            No token needed.
+          </div>
         </section>
       </main>}
   </>

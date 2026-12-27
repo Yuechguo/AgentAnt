@@ -8,12 +8,14 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ops.package_lab import BINARIES, CONSOLE, FIXTURES, GRANTS, package
+from ops.package_client import CONSOLE, SKILLS, publish
+from ops.package_lab import BINARIES, FIXTURES, GRANTS, package
 
 
 class Package(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(patch("ops.package_client.platform.machine", return_value="x86_64"))
         self.release = self.root / "target/release"
         self.add("Cargo.toml", '[workspace.package]\nversion="0.1.0"')
         self.add("docs/ready/versions.lock", '[lab]\nmigration="0016_answer_evidence"')
@@ -23,9 +25,16 @@ class Package(unittest.TestCase):
             self.add(f"tests/lab/grants/{name}.sql")
         for name in BINARIES:
             self.add(f"target/release/{name}", "\x7fELF-example").chmod(0o700)
-        self.add(f"{CONSOLE}/index.html", 'src="/console/assets/index-1.js" href="/console/assets/index-2.css"')
-        self.add(f"{CONSOLE}/assets/index-1.js")
-        self.add(f"{CONSOLE}/assets/index-2.css")
+        for name in SKILLS:
+            self.add(f"skills/{name}/SKILL.md", name)
+        self.add("target/release/agentant", "\x7fELF\x02\x01" + "\0" * 12 + ">\0" + "\n".join(SKILLS))
+        self.add(f"{CONSOLE}/assets/modulepreload-polyfill-1.js")
+        for page, name in (("index.html", "index"), ("install/index.html", "install")):
+            self.add(f"{CONSOLE}/{page}", f'src="/console/assets/{name}-1.js" '
+                     f'href="/console/assets/{name}-2.css" href="/console/assets/modulepreload-polyfill-1.js"')
+            self.add(f"{CONSOLE}/assets/{name}-1.js")
+            self.add(f"{CONSOLE}/assets/{name}-2.css")
+        publish(self.root, self.release)
 
     def add(self, filename, data="test"):
         path = self.root / filename
@@ -34,22 +43,33 @@ class Package(unittest.TestCase):
         return path
 
     def test_repeatable_allowlist_without_home_or_build_metadata(self):
-        for extra in (".env", "local/proofs", "target/release/unrelated", f"{CONSOLE}/assets/old.js"):
+        for extra in (".env", "local/proofs", "target/release/unrelated", f"{CONSOLE}/assets/old.js",
+                      f"{CONSOLE}/install/private", "skills/agentant/other.txt"):
             self.add(extra, "synthetic-private")
-        with patch("ops.package_lab.platform.machine", return_value="x86_64"):
-            output, sha = package(self.root, self.release)
-            self.assertEqual((output, sha), package(self.root, self.release))
+        output, sha = package(self.root, self.release)
+        self.assertEqual((output, sha), package(self.root, self.release))
         self.assertEqual(output.name, f"agentant-lab-0.1.0-linux-x86_64-{sha[:16]}.tar.gz")
         self.assertEqual(sha, hashlib.sha256(output.read_bytes()).hexdigest())
         with tarfile.open(output) as archive:
             manifest = json.load(archive.extractfile("agentant-lab/lab-manifest.json"))
             self.assertTrue(manifest["synthetic_only"])
             self.assertTrue(manifest["files"]["bin/agentant"]["executable"])
+            download = manifest["files"][f"{CONSOLE}/install/agentant"]
+            self.assertEqual(download["sha256"], manifest["files"]["bin/agentant"]["sha256"])
+            self.assertFalse(download["executable"])
             self.assertEqual(len(archive.getnames()), len(manifest["files"]) + 1)
             for item in archive:
                 self.assertTrue(item.isfile() and item.name.startswith("agentant-lab/"))
                 self.assertEqual((item.mtime, item.uname, item.gname), (0, "", ""))
                 self.assertNotIn(b"synthetic-private", archive.extractfile(item).read())
+
+    def test_mixed_client_or_stale_skill_is_not_distributed(self):
+        self.add(f"{CONSOLE}/install/agentant", "a different build")
+        with self.assertRaisesRegex(ValueError, "Mixed build"):
+            package(self.root, self.release)
+        self.add("skills/agentant-install/SKILL.md", "updated instructions")
+        with self.assertRaisesRegex(ValueError, "Rebuild the CLI"):
+            publish(self.root, self.release)
 
     def test_links_and_unreviewed_grants_stop_packaging(self):
         file = self.add("tests/lab/grants/extra.sql")

@@ -2,6 +2,7 @@
 
 工具链实测版本见 [versions.lock](./versions.lock)，锁定依赖见 [Cargo.lock](../../Cargo.lock) 和 [pnpm-lock.yaml](../../apps/console/pnpm-lock.yaml)。[上游参考](../agent-ant-memory-design.md#references)仅用于设计对照。当前未安装上游工作台、记忆产品或真实 Agent 插件。
 
+- [客户端安装](../installation.md)：Console 的 `/console/install/` 在登录前提供本机构建的 Linux CLI、校验清单和三份 Skill。`make test-install` 在空白 HOME 验证安装、冲突保护、再次安装和单独登录后的 `doctor`，只验证目录、文件与 CLI 行为，不证明某个真实运行时已发现或调用 Skill。
 - Rust `agentant`：通过 `crates/client` 支持[登录、注册、建组、邀请、选择会话、撤销与注销](../decisions/cli-identity.md)。服务、工作区、Owner、设备和 Agent 分开选择；多候选时要求明确选择。旧合成会话仍可单独用 `AGENTANT_TOKEN`。支持非交互 JSON、组和成员、[私信、群发、任务消息和同线程回复](../development.md)、收件分页、认领、原键查询和单次或持续订阅。断流后可用最后处理的事件 ID 重连；不自动重放写入。HTTP 明文限回环，禁止重定向和系统代理。
 - [发现与恢复](../decisions/cli.md)：从登录到 `init / whoami / doctor / status / resume`，按授权读卡片、逐封确认、核对引用、发信和提交工作；本人操作另加匹配的 Owner 登录。只读 MCP 和门铃复用同一会话；不会代替用户确认或运行模型。
 - [工作台](../decisions/console.md)：React + TypeScript 同源页面，支持轮询、SSE 与操作核对。新信默认私信，只在代理声明相应能力时提供组或任务选项，不拆成多次单发。对群发或任务消息点回复时只发给原作者，保留任务限制。可操作计划、认领、版本卡片、知识审批、私有库、支持组和模型控制；切换会话取消旧请求并清空状态。

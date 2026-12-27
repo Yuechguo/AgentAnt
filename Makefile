@@ -41,7 +41,7 @@ endif
         test-compat-binaries test-notification-latency test-mixed-load test-restore \
         test-application-failover test-agent-clients test-rollout test-model-compare \
         test-extensions test-drivers local-drill sandbox-knowledge sandbox-support sandbox-model \
-        check-docs package-lab test-package-lab
+        check-docs package-lab test-package-lab test-install
 
 check: lint contracts check-docs test-rust console-test test-fixtures test-drivers test-rollout test-integration release
 
@@ -71,8 +71,10 @@ console-test: console-deps
 	$(CONSOLE) run typecheck
 	$(CONSOLE) run test
 
-console-build: console-deps
+# Never expose a debug build, even when the local sandbox runs debug services.
+console-build: console-deps release
 	$(CONSOLE) run build
+	$(PYTHON) -m ops.package_client
 
 contracts:
 	$(PYTHON) tests/contracts/check.py
@@ -97,6 +99,12 @@ test-rollout:
 
 test-integration: build console-build
 	$(LAB)
+
+test-install: build console-build
+	$(CONSOLE) run typecheck
+	$(CONSOLE) exec vitest run tests/install.test.ts tests/console.test.tsx
+	$(PYTHON) -m unittest tests.rollout.test_package_lab -v
+	$(LAB) -k test_install. -k test_console_assets -k test_interactive_sandbox_cleanup
 
 # Focused phase 1A replay; the full check also exercises the console and G0.
 test-1a: contracts build

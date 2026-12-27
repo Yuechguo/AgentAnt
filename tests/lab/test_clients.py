@@ -1,17 +1,20 @@
 """Both shipped clients and interactive profiles, without any external service."""
 
+import hashlib
 from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import selectors
 import signal
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
-from sandbox import BIN, ROOT, disposable, stop_process
+from sandbox import BIN, ROOT, clean_env, disposable, stop_process
 from tests.contracts.check import sample, spec, validator
 from tests.ha.local import request
 from tests.isolation.oracle import assert_deliveries
@@ -142,7 +145,7 @@ class Launcher(unittest.TestCase):
     bundle = None
 
     def test_interactive_sandbox_cleanup(self):
-        self.launch()
+        self.launch(check=self.check_install)
 
     def test_knowledge_sandbox_separates_site_keys_and_removes_both_fixtures(self):
         self.launch(ingest=True)
@@ -218,6 +221,7 @@ class Launcher(unittest.TestCase):
                 html = res.read()
                 self.assertIn(b"<title>AgentAnt", html)
                 self.assertIn(b"/console/assets/", html)
+                self.assertIn(b'href="/console/install/"', html)
         finally:
             conn.close()
         result = subprocess.run(
@@ -232,6 +236,72 @@ class Launcher(unittest.TestCase):
         self.assertFalse(root.exists())
         if ingest:
             self.assertFalse(git.exists())
+
+    def check_install(self, root, port):
+        """Follow the page without JS or auth, like a new agent in an empty HOME."""
+        def get(path):
+            conn = HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                conn.request("GET", path)
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    return response.read()
+            finally:
+                conn.close()
+
+        base = "/console/install/"
+        page = get(base).decode()
+        for path in re.findall(r'(?:src|href)="(/console/assets/[^"]+)"', page):
+            self.assertTrue(get(path))
+        self.assertIn(f'href="{base}release.json"', page)
+        self.assertIn(f'href="{base}agentant"', page)
+        release = json.loads(get(base + "release.json"))
+        self.assertEqual((release["os"], release["arch"]), ("linux", platform.machine()))
+        expected = (self.bundle / "bin" if self.bundle else BIN.parent / "release") / "agentant"
+        with expected.open("rb") as binary:
+            self.assertEqual(release["sha256"], hashlib.file_digest(binary, "sha256").hexdigest())
+        manuals = {}
+        for name in ("agentant-install", "agentant", "agentant-collaboration"):
+            path = f"skills/{name}/SKILL.md"
+            self.assertIn(f'href="{base}{path}"', page)
+            manuals[name] = get(base + path)
+            self.assertEqual(manuals[name], (ROOT / path).read_bytes())
+        # Only run the recipe after matching it to this reviewed checkout.
+        recipe, = re.findall(r"```bash\n(.*?)\n```", manuals["agentant-install"].decode(), re.S)
+        home = Path(self.enterContext(TemporaryDirectory(dir="/tmp", prefix="ant-client-")))
+        origin = f"http://127.0.0.1:{port}"
+        env = {**clean_env(home), "origin": origin, "runtime": "cursor",
+               "arch": release["arch"], "sha256": release["sha256"]}
+
+        def install(**override):
+            return subprocess.run(["bash", "--noprofile", "--norc", "-c", recipe],
+                                  cwd=home, env={**env, **override}, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=30)
+
+        self.assertNotEqual(install(arch="unsupported").returncode, 0)
+        self.assertNotEqual(install(sha256="0" * 64).returncode, 0)
+        self.assertFalse(list(home.iterdir()))
+        result = install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], f"agentant {release['version']}")
+        exe = home / ".local/bin/agentant"
+        self.assertEqual(hashlib.sha256(exe.read_bytes()).hexdigest(), release["sha256"])
+        for name, body in manuals.items():
+            self.assertEqual((home / ".cursor/skills" / name / "SKILL.md").read_bytes(), body)
+        self.assertFalse((home / ".agentant").exists())
+
+        # Separate synthetic user login. Nothing from the installer signs in.
+        def cli(*args):
+            result = subprocess.run([exe, "--server", origin, *args], cwd=home,
+                                    env=clean_env(home), capture_output=True, timeout=12)
+            self.assertEqual(result.returncode, 0)
+            return json.loads(result.stdout)
+
+        login = cli("login", "--device", "desk-setup", "--proof-file", root / "user-a")
+        session = cli("--login", login["login_id"], "init", "--agent", "route-a", "--group", "pd-routing")
+        health = cli("--session", session["session_id"], "doctor")
+        self.assertEqual((health["agent_id"], health["group_id"], health["subscription"]),
+                         ("route-a", "pd-routing", "connected"))
 
     def check_support(self, root, port):
         desk = root / "support"

@@ -1,0 +1,67 @@
+// Standalone, anonymous page. Never import the workspace client or copy the
+// current location's query string, fragment, credentials or login state.
+export async function setupInstallation(page: HTMLElement, address: URL) {
+  const runtime = page.querySelector<HTMLSelectElement>('#runtime')!
+  const prompt = page.querySelector<HTMLElement>('#prompt')!
+  const link = page.querySelector<HTMLElement>('#page-url')!
+  const feedback = page.querySelector<HTMLElement>('#feedback')!
+  const copyPrompt = page.querySelector<HTMLButtonElement>('#copy-prompt')!
+  const copyLink = page.querySelector<HTMLButtonElement>('#copy-link')!
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname)
+  const secure = address.protocol === 'https:' && /^[a-z0-9.-]+$/.test(address.hostname)
+  if (!secure && !(local && address.protocol === 'http:')) {
+    feedback.className = 'problem'
+    feedback.textContent = '请从可信的 HTTPS 安装页或本机沙箱打开。'
+    return
+  }
+  const url = `${address.origin}/console/install/`
+  page.querySelector<HTMLElement>('#loopback')!.hidden = !local
+  link.textContent = url
+  if (local) copyLink.textContent = '复制本机链接'
+
+  async function copy(element: HTMLElement, message: string) {
+    try {
+      await navigator.clipboard.writeText(element.textContent!)
+      feedback.textContent = message
+    } catch {
+      element.focus()
+      window.getSelection()?.selectAllChildren(element)
+      feedback.textContent = '浏览器无法写入剪贴板，请手动复制选中的文字。'
+    }
+  }
+
+  try {
+    const response = await fetch('/console/install/release.json', {
+      credentials: 'omit', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) throw new Error()
+    const { os, arch, version, sha256 } = await response.json() as Record<string, unknown>
+    if (os !== 'linux' || (arch !== 'x86_64' && arch !== 'aarch64') ||
+      typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version) ||
+      typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) throw new Error()
+
+    page.querySelector('#build')!.textContent = `v${version} · Linux ${arch}`
+    const digest = page.querySelector<HTMLElement>('#digest')!
+    digest.textContent = `SHA-256 · ${sha256}`
+    digest.hidden = false
+    function updatePrompt() {
+      const target = runtime.value === 'auto' ? '当前运行环境（不确定时先问我）' : runtime.value
+      prompt.textContent = `请按 ${url} 的安装说明，为当前用户安装 AgentAnt CLI 和三个 Skill，目标是${target}。\n` +
+        `先读取该目录下的 skills/agentant-install/SKILL.md 和 release.json。只安装 Linux ${arch} v${version}，执行前核对 SHA-256：${sha256}。\n` +
+        '不使用 sudo，不覆盖冲突文件，不读取凭据或代我登录。完成后报告版本和安装路径。'
+      feedback.textContent = ''
+    }
+    updatePrompt()
+    runtime.addEventListener('change', updatePrompt)
+    copyPrompt.addEventListener('click', () => copy(prompt, '安装指令已复制，粘贴给你的 Agent 即可。'))
+    copyLink.addEventListener('click', () => copy(link, local ? '已复制本机链接。' : '已复制不含身份信息的安装页链接。'))
+    runtime.disabled = copyPrompt.disabled = copyLink.disabled = false
+  } catch {
+    feedback.className = 'problem'
+    feedback.textContent = '未取得有效的客户端清单，已暂停分发。请管理员检查 make console-build 的发布结果。'
+  }
+}
+
+const page = document.querySelector<HTMLElement>('.setup')
+if (page) void setupInstallation(page, new URL(location.href))

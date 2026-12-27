@@ -37,6 +37,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('keeps the public installation page independent of the workspace session', async () => {
+  mount(() => Response.json(empty))
+  const guide = () => screen.getByRole('link', { name: 'Install CLI & skills' })
+  expect(guide().getAttribute('href')).toBe('/console/install/')
+  expect(guide().getAttribute('rel')).toBe('noopener noreferrer')
+  expect(screen.getByRole('link', { name: 'Share the installation guide' }).getAttribute('href')).toBe('/console/install/')
+  await login('test-cache')
+  expect(guide().getAttribute('href')).toBe('/console/install/')
+  expect(guide().getAttribute('target')).toBe('_blank')
+})
+
 it('clears drafts and inbox on switch and ignores a late 401 even if the transport ignores cancellation', async () => {
   const late = Promise.withResolvers<Response>()
   let first = true
