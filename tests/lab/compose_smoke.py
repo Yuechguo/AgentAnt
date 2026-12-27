@@ -1,4 +1,4 @@
-"""Exercise only a fresh, randomly named local Compose project, never an existing stack."""
+"""Check all profiles; start only a fresh, randomly named local Compose project."""
 
 from contextlib import closing
 import hashlib
@@ -69,13 +69,13 @@ def after_restart(port, sender, recipient, message_id):
     require(reply["thread_id"] == replay["thread_id"], "Thread did not survive restart")
 
 
-def compose(*args, project=None, enterprise=False, capture=False, check=True):
+def compose(*args, project=None, mode="local", settings=None, capture=False, check=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "AGENTANT_"))}
     cmd = ["docker", "compose", "--env-file", "/dev/null", "-f", "docker-compose.yml"]
-    if enterprise:
-        # Used only with `config`. Never contact, create, or mount these paths.
-        cmd += ["-f", "deploy/compose/enterprise.yml"]
-        env.update(AGENTANT_TEAM_DIR="/etc/agentant-test", AGENTANT_HTTPS_IP="192.0.2.10")
+    if mode != "local":
+        require(args[0] == "config", "HTTPS profiles are configuration-only tests")
+        cmd += ["-f", f"deploy/compose/{mode}.yml"]
+        env.update(settings or {})
     if project:
         cmd += ["-p", project]
         env["AGENTANT_PORT"] = "0"  # Docker allocates a free loopback port
@@ -84,23 +84,35 @@ def compose(*args, project=None, enterprise=False, capture=False, check=True):
 
 
 def check_config():
-    def config(enterprise):
-        return json.loads(compose("config", "--format", "json", enterprise=enterprise, capture=True).stdout)
-    local, enterprise = config(False), config(True)
-    for volume in ("pgdata", "pgsocket"):
-        require(local["volumes"][volume]["name"] != enterprise["volumes"][volume]["name"],
-                "Deployment profiles must not share storage")
-    for cfg, mode, host, port in ((local, "local", "127.0.0.1", "8787"),
-                                  (enterprise, "enterprise", "192.0.2.10", "443")):
+    https = {"AGENTANT_TEAM_DIR": "/etc/agentant-test", "AGENTANT_HTTPS_IP": "192.0.2.10"}
+    intranet = {**https, "AGENTANT_INTRANET_ORIGIN": "https://agentant.example.internal"}
+    for missing in intranet:
+        settings = {k: v for k, v in intranet.items() if k != missing}
+        result = compose("config", "--quiet", mode="intranet", settings=settings, capture=True, check=False)
+        require(result.returncode != 0 and missing in result.stderr, f"Expected required input: {missing}")
+
+    for mode, project, settings in (("local", "agentant", {}),
+                                    ("enterprise", "agentant-enterprise", https),
+                                    ("intranet", "agentant-intranet", intranet)):
+        cfg = json.loads(compose("config", "--format", "json", mode=mode, settings=settings, capture=True).stdout)
+        require(cfg["name"] == project, "Unexpected Compose project")
+        for volume in ("pgdata", "pgsocket"):
+            require(cfg["volumes"][volume]["name"] == f"{project}_{volume}",
+                    "Deployment profiles must not share storage")
         services = cfg["services"]
+        gateway = services["gateway"]
+        proxy = services["proxy"]["environment"]
         require(services["migrate"]["environment"]["AGENTANT_DEPLOYMENT"] == mode, "Wrong issuer")
-        require(services["gateway"]["network_mode"] == "service:proxy", "Missing loopback connection")
+        require(gateway["network_mode"] == "service:proxy" and proxy["AGENTANT_BIND"] == "127.0.0.1:8787",
+                "Missing loopback connection")
+        require(gateway["read_only"] and gateway["user"] == "101:101", "Unsafe gateway privileges")
         require(services["db"]["network_mode"] == "none", "Database must not be on the application network")
         require(any(v["source"] == "pgdata" and v["target"] == "/var/lib/postgresql/data"
                     for v in services["db"]["volumes"]), "Missing PostgreSQL data volume")
-        published = [(name, p["host_ip"], str(p["published"]))
+        published = [(name, p["host_ip"], str(p["published"]), p["target"], p["protocol"])
                      for name, s in services.items() for p in s.get("ports", [])]
-        require(published == [("proxy", host, port)], "Unexpected published port")
+        host, port, target = ("127.0.0.1", "8787", 8080) if mode == "local" else ("192.0.2.10", "443", 8443)
+        require(published == [("proxy", host, port, target, "tcp")], "Unexpected published port")
         for s, uid in (("proxy", "10001:70"), ("worker", "10002:70")):
             require(services[s]["depends_on"]["migrate"]["condition"] == "service_completed_successfully",
                     "Service can start without migration")
@@ -108,9 +120,20 @@ def check_config():
                     "Unexpected service identity or build")
             require(all(v["read_only"] and v["source"] != "pgdata" for v in services[s]["volumes"]),
                     "Unexpected write or data access")
-        require(("AGENTANT_SSO_CONFIG" in services["proxy"]["environment"]) == (mode == "enterprise"),
-                "Unexpected server login mode")
-    print("Compose: local and enterprise configurations OK")
+        require(("AGENTANT_SSO_CONFIG" in proxy) == (mode == "enterprise"), "Unexpected SSO mode")
+        require(proxy.get("AGENTANT_INTRANET_ORIGIN") == settings.get("AGENTANT_INTRANET_ORIGIN"),
+                "Unexpected intranet origin")
+        if mode == "intranet":
+            require([v["source"] for v in services["proxy"]["volumes"]] == ["pgsocket"],
+                    "Intranet proxy must not mount TLS or IdP files")
+        if mode != "local":
+            mounts = {v["target"]: v for v in gateway["volumes"]}
+            for dest, src in (("/etc/nginx/agentant.conf", "gateway.conf"), ("/etc/agentant/tls", "tls")):
+                mount = mounts[dest]
+                require(mount["type"] == "bind" and mount["source"] == f"/etc/agentant-test/{src}"
+                        and mount["read_only"] and not mount["bind"].get("create_host_path"),
+                        "HTTPS gateway requires existing read-only private files")
+    print("Compose: local, enterprise and intranet configurations OK")
 
 
 def smoke():

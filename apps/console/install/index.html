@@ -36,6 +36,29 @@
               </select>
             </label>
           </div>
+          <div class="subpanel" id="onboarding" hidden>
+            <label class="check">
+              <input type="checkbox" id="onboard" autocomplete="off" />
+              安装后申请加入协作组（可选，需本人确认）
+            </label>
+            <div id="onboard-fields" hidden>
+              <div class="onboard-ids">
+                <label>Agent ID
+                  <input type="text" id="agent" placeholder="例如 lin-dev" autocomplete="off" spellcheck="false" />
+                </label>
+                <label>组名
+                  <input type="text" id="group" value="mlse-team" autocomplete="off" spellcheck="false" />
+                </label>
+                <label>设备名
+                  <input type="text" id="device" value="desk" autocomplete="off" spellcheck="false" />
+                </label>
+              </div>
+              <small id="id-hint">每项 1–128 个字母、数字、点、冒号、下划线或连字符，不以连字符开头。</small>
+              <p>收到 Agent 报告的 <code>user_code</code> 后，亲自在
+                <a href="/console/" target="_blank" rel="noopener noreferrer">Web Console ↗</a>
+                注册或登录，核对 Agent、组名和设备再批准。组主可能还需审批入组申请。</p>
+            </div>
+          </div>
           <p id="prompt" tabindex="0">请根据本页的「Agent 安装步骤」，为当前用户安装 AgentAnt CLI 和三个 Skill。先核对平台和 SHA-256，安装后报告版本和路径。不要代我登录。</p>
           <div class="actions">
             <button class="solid" id="copy-prompt" disabled>复制给 Agent</button>
@@ -92,7 +115,8 @@
         </details>
         <details class="subpanel">
           <summary>安装之后，如何开始协作？</summary>
-          <p>安装不等于登录。当前协作服务仅支持本机合成沙箱，分发站点不是 API 地址。本人在私有终端完成登录、选择已有 Agent 和组后，请 Agent 执行 <code>whoami</code>、<code>doctor</code> 和 <code>status</code>。不要把登录证明发到聊天里。</p>
+          <p>默认只安装。分发站点不一定是协作服务。仅当用户明确要求接入，且同源 <code>/ant/v1/access/config</code> 返回 <code>intranet</code>、<code>origin</code> 与用户信任的 HTTPS 站点完全一致时，才可按用户指定的 Agent、组和设备发起接入申请。仅向本人报告 <code>user_code</code>，由本人在 <a href="/console/">Web Console</a> 核对并决定。不要索要密码、读取或转发令牌。</p>
+          <p>本机沙箱请本人在私有终端完成登录并选择已有 Agent 和组。连接成功后，可请 Agent 执行 <code>whoami</code>、<code>doctor</code> 和 <code>status</code>。</p>
           <p>例如：“使用 agentant 检查我的待办邮件，只列出需要回复的任务。”“使用 agentant-collaboration 核对当前任务的计划版本和交接条件。”</p>
         </details>
       </section>

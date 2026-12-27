@@ -9,8 +9,10 @@ use std::{env, error::Error, path::PathBuf};
 async fn main() -> Result<(), Box<dyn Error>> {
     let mode = env::var("AGENTANT_DEPLOYMENT")?;
     let socket = PathBuf::from(env::var_os("AGENTANT_PG_SOCKET").ok_or("Missing PG socket")?);
-    if !matches!(mode.as_str(), "local" | "enterprise") || !socket.is_absolute() {
-        return Err("Expected local or enterprise and an absolute PG socket directory".into());
+    if !matches!(mode.as_str(), "local" | "enterprise" | "intranet") || !socket.is_absolute() {
+        return Err(
+            "Expected local, enterprise or intranet and an absolute PG socket directory".into(),
+        );
     }
     let options = PgConnectOptions::new_without_pgpass()
         .socket(socket)
@@ -36,10 +38,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("Expected the dedicated PostgreSQL 16 Unix socket".into());
     }
     if fresh {
+        // Never widen or rewrite an existing installation's deployment marker.
         sqlx::query(
             "CREATE TABLE agentant_deployment (
                 singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-                mode text NOT NULL CHECK (mode IN ('local','enterprise')))",
+                mode text NOT NULL CHECK (mode IN ('local','enterprise','intranet')))",
         )
         .execute(&mut *tx)
         .await?;
@@ -54,7 +57,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?;
         if installed != mode {
             return Err(
-                "Deployment mode mismatch: use separate local and enterprise volumes".into(),
+                "Deployment mode mismatch: use separate local, enterprise and intranet volumes"
+                    .into(),
             );
         }
     }

@@ -1,0 +1,568 @@
+paths:
+  /ant/v1/access/config:
+    get:
+      operationId: access_config
+      description: |
+        Public in every mode. Only intranet mounts the other operations in this
+        fragment, on the configured HTTPS origin. Discovery does not confer trust.
+      security: []
+      responses:
+        '200':
+          description: Deployment mode; only intranet discloses an origin.
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccessConfig'}}}
+        default: &error {$ref: '#/components/responses/Error'}
+  /ant/v1/access/register:
+    post:
+      operationId: access_register
+      x-intranet-only: true
+      summary: Register an intranet Owner and sign in on this device
+      security: []
+      parameters:
+        - &key
+          $ref: '#/components/parameters/Key'
+          description: Single use. Supply a fresh key for every request, including each poll and review.
+      requestBody: &credentials
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/IntranetCredentials'}}}
+      responses: &login
+        '201':
+          description: First issuance only. A same-key replay returns 409, never a token or receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoggedIn'
+                properties:
+                  owner_id: &username {$ref: '#/components/schemas/IntranetOwnerId'}
+        '409': *error
+        default: *error
+  /ant/v1/access/login:
+    post:
+      operationId: access_login
+      x-intranet-only: true
+      summary: Sign in as a human Owner using an intranet password
+      security: []
+      parameters: [*key]
+      requestBody: *credentials
+      responses: *login
+  /ant/v1/access/devices:
+    post:
+      operationId: access_devices
+      x-intranet-only: true
+      summary: Start a 15-minute device authorization for one Agent and group
+      security: []
+      parameters: [*key]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/IssueSession'}}}
+      responses:
+        '201':
+          description: Show only user_code to the human. Keep device_code on the initiating device.
+          content: {application/json: {schema: {$ref: '#/components/schemas/DeviceChallenge'}}}
+        default: *error
+  /ant/v1/access/poll:
+    post:
+      operationId: access_poll
+      x-intranet-only: true
+      description: Poll every two seconds with the secret device code and a new key each time.
+      security: []
+      parameters: [*key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [device_code]
+              properties:
+                device_code: &secret {$ref: '#/components/schemas/DeviceCode'}
+      responses:
+        '200':
+          description: Only ready consumes the code for a one-time Agent token. Never returns an Owner token.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [status]
+                    properties: {status: {enum: [pending, waiting_for_group, denied]}}
+                  - {$ref: '#/components/schemas/DeviceReady'}
+        default: *error
+  /ant/v1/access/review:
+    post:
+      operationId: access_review
+      x-intranet-only: true
+      description: |
+        The human checks the device, Agent, group and proposed action before deciding.
+        For create, the group is missing. Create it separately with POST /ant/v1/groups,
+        then repeat this review with a fresh key.
+      security: &owner [{ownerBearer: []}]
+      parameters: [*key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [user_code]
+              properties:
+                user_code: &code {$ref: '#/components/schemas/UserCode'}
+      responses:
+        '200':
+          description: The current proposal, not an approval or a device credential.
+          content: {application/json: {schema: {$ref: '#/components/schemas/DeviceReview'}}}
+        default: *error
+  /ant/v1/access/decide:
+    post:
+      operationId: access_decide
+      x-intranet-only: true
+      summary: Confirm or deny the reviewed action; seven days requires explicit consent
+      security: *owner
+      parameters: [*key]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DeviceDecision'}}}
+      responses:
+        '201':
+          description: A membership request still needs the group owner's approval.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {enum: [approved, waiting_for_group, denied]}}
+        default: *error
+  /ant/v1/access/disconnect:
+    post:
+      operationId: access_disconnect
+      x-intranet-only: true
+      summary: Disconnect the calling Agent session
+      security: &agent [{syntheticBearer: []}]
+      parameters: [*key]
+      requestBody: &empty
+        required: true
+        content: {application/json: {schema: {type: object, additionalProperties: false}}}
+      responses:
+        '200':
+          description: Session disconnected.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {const: disconnected}}
+        default: *error
+  /ant/v1/me/devices:
+    get:
+      operationId: my_devices
+      x-intranet-only: true
+      security: *owner
+      responses:
+        '200':
+          description: Active sessions of this Owner. Revoke with DELETE /ant/v1/sessions/{id}.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [devices]
+                properties:
+                  devices: {type: array, items: {$ref: '#/components/schemas/ActiveDevice'}}
+        default: *error
+  /ant/v1/me/team/{g}:
+    get:
+      operationId: team
+      x-intranet-only: true
+      security: *owner
+      parameters: [&group {$ref: '#/components/parameters/Group'}]
+      responses:
+        '200':
+          description: Group owner only. Current members, bound Agents and pending requests.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Team'}}}
+        default: *error
+  /ant/v1/me/team/{g}/apply:
+    post:
+      operationId: team_apply
+      x-intranet-only: true
+      summary: Apply for membership with one of this Owner's Agents
+      security: *owner
+      parameters: [*group, *key]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RegisterAgent'}}}
+      responses:
+        '201':
+          description: Request awaiting group owner approval.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [request_id, status]
+                properties:
+                  request_id: &uuid {$ref: '#/components/schemas/UUID'}
+                  status: {const: pending}
+        default: *error
+  /ant/v1/me/team/{g}/review:
+    post:
+      operationId: team_review
+      x-intranet-only: true
+      summary: Approve or deny a pending request as the group owner
+      security: *owner
+      parameters: [*group, *key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id, approve]
+              properties: {request_id: *uuid, approve: {type: boolean}}
+      responses:
+        '201':
+          description: Membership decision.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {enum: [joined, denied]}}
+        default: *error
+  /ant/v1/me/team/{g}/leave:
+    post:
+      operationId: team_leave
+      x-intranet-only: true
+      summary: Leave as an ordinary member; the group owner cannot leave
+      security: *owner
+      parameters: [*group, *key]
+      requestBody: *empty
+      responses:
+        '201':
+          description: Membership ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {const: left}}
+        default: *error
+  /ant/v1/me/group-grants:
+    get:
+      operationId: my_group_grants
+      x-intranet-only: true
+      security: *owner
+      responses:
+        '200':
+          description: Active, unused group creation grants issued by this Owner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [grants]
+                properties:
+                  grants: {type: array, items: {$ref: '#/components/schemas/GroupGrant'}}
+        default: *error
+    post:
+      operationId: issue_group_grant
+      x-intranet-only: true
+      summary: Authorize one of this Owner's Agents to create exactly one named group
+      security: *owner
+      parameters: [*key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id, group_id, ttl_seconds]
+              properties:
+                agent_id: &id {$ref: '#/components/schemas/Identifier'}
+                group_id: *id
+                ttl_seconds: {type: integer, minimum: 60, maximum: 86400}
+      responses:
+        '201':
+          description: One-use, revocable grant. Its ID is not an authentication credential.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GroupGrant'}}}
+        default: *error
+  /ant/v1/me/group-grants/{id}:
+    delete:
+      operationId: revoke_group_grant
+      x-intranet-only: true
+      security: *owner
+      parameters: [{name: id, in: path, required: true, schema: *uuid}, *key]
+      responses:
+        '200':
+          description: Grant revoked by its Owner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {const: revoked}}
+        default: *error
+  /ant/v1/me/group-creations:
+    post:
+      operationId: redeem_group_grant
+      x-intranet-only: true
+      description: The Agent session must match the grant's Owner and Agent. Consume once for the exact group.
+      security: *agent
+      parameters: [*key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant_id, group_id]
+              properties: {grant_id: *uuid, group_id: *id}
+      responses:
+        '201':
+          description: Group created using the one-use grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, group_id, agent_id]
+                properties: {status: {const: created}, group_id: *id, agent_id: *id}
+        default: *error
+  /ant/v1/me/listeners:
+    post:
+      operationId: allow_listener
+      x-intranet-only: true
+      description: Approve a single literal question and answer for one enrolled device, sender and current group revision.
+      security: *owner
+      parameters: [*key]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [session_id, from_agent_id, request, answer, max_replies_per_hour]
+              properties:
+                session_id: *uuid
+                from_agent_id: *id
+                request: &literal {$ref: '#/components/schemas/ListenerLiteral'}
+                answer: *literal
+                max_replies_per_hour: &budget {type: integer, minimum: 1, maximum: 100}
+      responses:
+        '201':
+          description: Owner permission recorded. The device must separately start the listener.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, approval_id]
+                properties: {status: {const: approved}, approval_id: *uuid}
+        default: *error
+  /ant/v1/me/listeners/{id}:
+    delete:
+      operationId: stop_listener
+      x-intranet-only: true
+      security: *owner
+      parameters: [{name: id, in: path, required: true, schema: *uuid}, *key]
+      responses:
+        '200':
+          description: Stop this exact approval, including outstanding answer leases.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {const: notify_only}}
+        default: *error
+  /ant/v1/me/listener:
+    get:
+      operationId: listener_policy
+      x-intranet-only: true
+      security: *agent
+      responses:
+        '200':
+          description: The approved device alone can retrieve its active rule. Do not log its contents.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [workspace_id, owner_id, agent_id, group_id, membership_epoch, max_replies_per_hour, rules]
+                properties:
+                  workspace_id: {const: intranet}
+                  owner_id: *username
+                  agent_id: *id
+                  group_id: *id
+                  membership_epoch: {$ref: '#/components/schemas/MembershipEpoch'}
+                  max_replies_per_hour: *budget
+                  rules:
+                    type: array
+                    minItems: 1
+                    maxItems: 1
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [from_agent_id, request, answer]
+                      properties: {from_agent_id: *id, request: *literal, answer: *literal}
+        default: *error
+components:
+  schemas:
+    ListenerLiteral:
+      type: string
+      description: Exactly matched nonblank UTF-8 text, at most 1024 bytes, without NUL.
+      minLength: 1
+      maxLength: 1024
+      pattern: '\S'
+      not: {pattern: '\u0000'}
+    AccessConfig:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [mode, origin]
+          properties:
+            mode: {const: intranet}
+            origin:
+              type: string
+              format: uri
+              description: Canonical HTTPS origin without a path, trailing slash, credentials or default port.
+              pattern: '^https://(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(?::(?!443$)[1-9][0-9]{0,4})?$'
+              not: {pattern: '\s'}
+        - type: object
+          additionalProperties: false
+          required: [mode]
+          properties: {mode: {enum: [local, enterprise]}}
+    IntranetOwnerId:
+      type: string
+      pattern: '^[a-z][a-z0-9_-]{2,47}$'
+      not: {pattern: '\s'}
+    IntranetCredentials:
+      type: object
+      additionalProperties: false
+      required: [owner_id, password, device_id]
+      properties:
+        owner_id: *username
+        password:
+          type: string
+          format: intranet-password
+          writeOnly: true
+          description: 12 to 128 UTF-8 bytes after decoding, not a count of Unicode characters.
+          # Portable bounds for tools that ignore the byte-counting format.
+          minLength: 3
+          maxLength: 128
+          if: {pattern: '^[\u0000-\u007f]*$'}
+          then: {minLength: 12}
+        device_id: *id
+    UserCode:
+      type: string
+      pattern: '^[0-9A-F]{12}$'
+      maxLength: 12
+    DeviceCode:
+      type: string
+      description: Random 32-byte secret in lowercase hex. Never display or log it.
+      pattern: '^[0-9a-f]{64}$'
+      maxLength: 64
+    DeviceChallenge:
+      type: object
+      additionalProperties: false
+      required: [user_code, device_code, expires_at, interval_seconds]
+      properties:
+        user_code: *code
+        device_code: *secret
+        expires_at: &unix {$ref: '#/components/schemas/UnixSeconds'}
+        interval_seconds: {const: 2}
+    DeviceReady:
+      type: object
+      additionalProperties: false
+      required: [status, workspace_id, owner_id, login_id, device_id, group_id, agent_id,
+                 membership_epoch, session_id, expires_at, token]
+      properties:
+        status: {const: ready}
+        workspace_id: *id
+        owner_id: *username
+        login_id: *uuid
+        device_id: *id
+        group_id: *id
+        agent_id: *id
+        membership_epoch: {$ref: '#/components/schemas/MembershipEpoch'}
+        session_id: *uuid
+        expires_at: *unix
+        token: {type: string, minLength: 1, description: One-time Agent session token only.}
+    DeviceAction:
+      enum: [connect, bind, accept, request, create]
+    DeviceReview:
+      type: object
+      additionalProperties: false
+      required: [user_code, agent_id, group_id, device_id, expires_at, registered, action]
+      properties:
+        user_code: *code
+        agent_id: *id
+        group_id: *id
+        device_id: *id
+        expires_at: *unix
+        registered: {type: boolean}
+        action: &action {$ref: '#/components/schemas/DeviceAction'}
+    DeviceDecision:
+      type: object
+      additionalProperties: false
+      required: [user_code, action, approve]
+      properties:
+        user_code: *code
+        action: *action
+        approve: {type: boolean}
+        ttl_seconds: {type: integer, enum: [3600, 604800], default: 3600}
+      if: {properties: {action: {const: create}}}
+      then: {properties: {approve: {const: false}}}
+    ActiveDevice:
+      type: object
+      additionalProperties: false
+      required: [device_id, session_id, agent_id, group_id, expires_at]
+      properties:
+        device_id: *id
+        session_id: *uuid
+        agent_id: *id
+        group_id: *id
+        expires_at: *unix
+        listener:
+          type: object
+          additionalProperties: false
+          required: [approval_id, from_agent_id, max_replies_per_hour]
+          properties: {approval_id: *uuid, from_agent_id: *id, max_replies_per_hour: *budget}
+    Team:
+      type: object
+      additionalProperties: false
+      required: [members, requests]
+      properties:
+        members:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [owner_id, role, agents]
+            properties:
+              owner_id: *username
+              role: {enum: [owner, member]}
+              agents: {type: array, items: *id}
+        requests:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [request_id, owner_id, agent_id]
+            properties: {request_id: *uuid, owner_id: *username, agent_id: *id}
+    GroupGrant:
+      type: object
+      additionalProperties: false
+      required: [grant_id, agent_id, group_id, expires_at]
+      properties: {grant_id: *uuid, agent_id: *id, group_id: *id, expires_at: *unix}

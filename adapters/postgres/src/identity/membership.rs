@@ -1,6 +1,94 @@
 use super::{Account, Error, Receipt, Result, Tx, db_error};
 use uuid::Uuid;
 
+// These mutations take an already authorized person, not a login. A team
+// approval or one-use creation grant must never mint or impersonate a login.
+pub(super) async fn create_group(
+    tx: &mut Tx,
+    workspace: &str,
+    group: &str,
+    owner: &str,
+) -> Result<i64> {
+    // A support desk is provisioned out of band together with its
+    // ceiling and allowlist. It cannot be created as an ordinary mailbox.
+    if group == "fde-support" {
+        return Err(Error::Forbidden);
+    }
+    sqlx::query(
+        "INSERT INTO collaboration_groups (workspace_id,group_id) VALUES ($1,$2)
+         ON CONFLICT DO NOTHING RETURNING group_id",
+    )
+    .bind(workspace)
+    .bind(group)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or(Error::IdentityConflict)?;
+    sqlx::query_scalar(
+        "INSERT INTO group_members (workspace_id,group_id,owner_id,owner_epoch,role)
+         VALUES ($1,$2,$3,1,'owner') RETURNING owner_epoch",
+    )
+    .bind(workspace)
+    .bind(group)
+    .bind(owner)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)
+}
+
+pub(super) async fn add_member(
+    tx: &mut Tx,
+    workspace: &str,
+    group: &str,
+    owner: &str,
+) -> Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO group_members (workspace_id,group_id,owner_id,owner_epoch)
+         SELECT $1,$2,$3,coalesce(max(owner_epoch),0)+1 FROM group_members
+          WHERE workspace_id=$1 AND group_id=$2 AND owner_id=$3
+         ON CONFLICT DO NOTHING RETURNING owner_epoch",
+    )
+    .bind(workspace)
+    .bind(group)
+    .bind(owner)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or(Error::IdentityConflict)
+}
+
+pub(super) async fn bind(
+    tx: &mut Tx,
+    workspace: &str,
+    group: &str,
+    owner: &str,
+    agent: &str,
+    owner_epoch: i64,
+) -> Result<i64> {
+    let membership_epoch = sqlx::query_scalar(
+        "INSERT INTO group_agents (workspace_id,group_id,agent_id,owner_id,owner_epoch,membership_epoch)
+         SELECT $1,$2,$3,$4,$5,coalesce(max(membership_epoch),0)+1 FROM group_agents
+          WHERE workspace_id=$1 AND group_id=$2 AND agent_id=$3
+         ON CONFLICT DO NOTHING RETURNING membership_epoch",
+    )
+    .bind(workspace).bind(group).bind(agent).bind(owner).bind(owner_epoch)
+    .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(Error::IdentityConflict)?;
+    advance_policy(tx, workspace, group).await?;
+    Ok(membership_epoch)
+}
+
+async fn advance_policy(tx: &mut Tx, workspace: &str, group: &str) -> Result<i64> {
+    sqlx::query_scalar(
+        "UPDATE collaboration_groups SET policy_rev=policy_rev+1
+          WHERE workspace_id=$1 AND group_id=$2 RETURNING policy_rev",
+    )
+    .bind(workspace)
+    .bind(group)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)
+}
+
 impl Account {
     pub(super) async fn register(&self, tx: &mut Tx, agent: &str) -> Result<Receipt> {
         sqlx::query(
@@ -20,32 +108,8 @@ impl Account {
     }
 
     pub(super) async fn create(&self, tx: &mut Tx, group: &str) -> Result<Receipt> {
-        // A support desk is provisioned out of band together with its
-        // ceiling and allowlist. It cannot be created as an ordinary mailbox.
-        if group == "fde-support" {
-            return Err(Error::Forbidden);
-        }
-        sqlx::query(
-            "INSERT INTO collaboration_groups (workspace_id,group_id) VALUES ($1,$2)
-             ON CONFLICT DO NOTHING RETURNING group_id",
-        )
-        .bind(&self.workspace_id)
-        .bind(group)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(db_error)?
-        .ok_or(Error::IdentityConflict)?;
         // The owner is a person. Even the first agent requires a separate join.
-        sqlx::query(
-            "INSERT INTO group_members (workspace_id,group_id,owner_id,owner_epoch,role)
-             VALUES ($1,$2,$3,1,'owner')",
-        )
-        .bind(&self.workspace_id)
-        .bind(group)
-        .bind(&self.owner_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(db_error)?;
+        create_group(tx, &self.workspace_id, group, &self.owner_id).await?;
         Ok(Receipt::Created {
             group_id: group.to_owned(),
         })
@@ -53,7 +117,7 @@ impl Account {
 
     /// Serialize membership changes in one group. The unique active indexes
     /// protect the invariant as well, including during a concurrent rejoin.
-    async fn lock_group(&self, tx: &mut Tx, group: &str) -> Result<()> {
+    pub(super) async fn lock_group(&self, tx: &mut Tx, group: &str) -> Result<()> {
         sqlx::query(
             "SELECT FROM collaboration_groups WHERE workspace_id=$1 AND group_id=$2 FOR UPDATE",
         )
@@ -66,16 +130,16 @@ impl Account {
         Ok(())
     }
 
-    async fn advance_policy(&self, tx: &mut Tx, group: &str) -> Result<i64> {
-        sqlx::query_scalar(
-            "UPDATE collaboration_groups SET policy_rev=policy_rev+1
-              WHERE workspace_id=$1 AND group_id=$2 RETURNING policy_rev",
-        )
-        .bind(&self.workspace_id)
-        .bind(group)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(db_error)
+    pub(super) async fn require_agent(&self, tx: &mut Tx, agent: &str) -> Result<()> {
+        sqlx::query("SELECT FROM agents WHERE workspace_id=$1 AND owner_id=$2 AND agent_id=$3")
+            .bind(&self.workspace_id)
+            .bind(&self.owner_id)
+            .bind(agent)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db_error)?
+            .ok_or(Error::NotFound)?;
+        Ok(())
     }
 
     pub(super) async fn member(&self, tx: &mut Tx, group: &str) -> Result<Option<(i64, bool)>> {
@@ -152,14 +216,7 @@ impl Account {
         invitation: Option<Uuid>,
     ) -> Result<Receipt> {
         self.lock_group(tx, group).await?;
-        sqlx::query("SELECT FROM agents WHERE workspace_id=$1 AND owner_id=$2 AND agent_id=$3")
-            .bind(&self.workspace_id)
-            .bind(&self.owner_id)
-            .bind(agent)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(db_error)?
-            .ok_or(Error::NotFound)?;
+        self.require_agent(tx, agent).await?;
         let owner_epoch = match self.member(tx, group).await? {
             Some((epoch, _)) if invitation.is_none() => {
                 // A member may rebind an agent they detached themselves, but
@@ -189,36 +246,46 @@ impl Account {
             }
             Some(_) => return Err(Error::IdentityConflict),
             None => {
-                sqlx::query(
+                let intranet: bool = sqlx::query_scalar(
                     "UPDATE invitations SET closed_at=clock_timestamp()
                       WHERE workspace_id=$1 AND group_id=$2 AND user_id=$3 AND invitation_id=$4
-                        AND closed_at IS NULL AND expires_at>clock_timestamp() RETURNING invitation_id",
-                )
-                .bind(&self.workspace_id).bind(group).bind(&self.owner_id).bind(invitation.ok_or(Error::NotFound)?)
-                .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(Error::NotFound)?;
-                sqlx::query_scalar::<_, i64>(
-                    "INSERT INTO group_members (workspace_id,group_id,owner_id,owner_epoch)
-                     SELECT $1,$2,$3,coalesce(max(owner_epoch),0)+1 FROM group_members
-                      WHERE workspace_id=$1 AND group_id=$2 AND owner_id=$3
-                     RETURNING owner_epoch",
+                        AND closed_at IS NULL AND expires_at>clock_timestamp()
+                     RETURNING coalesce(current_setting('agentant.intranet',true)='on',false)",
                 )
                 .bind(&self.workspace_id)
                 .bind(group)
                 .bind(&self.owner_id)
-                .fetch_one(&mut **tx)
+                .bind(invitation.ok_or(Error::NotFound)?)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(db_error)?
+                .ok_or(Error::NotFound)?;
+                if intranet {
+                    // An invitation won the race with review. Never let the
+                    // superseded request admit this person again after removal.
+                    sqlx::query(
+                        "UPDATE team_join_requests SET state='denied'
+                          WHERE workspace_id=$1 AND group_id=$2 AND owner_id=$3 AND state='pending'",
+                    )
+                    .bind(&self.workspace_id)
+                    .bind(group)
+                    .bind(&self.owner_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(db_error)?;
+                }
+                add_member(tx, &self.workspace_id, group, &self.owner_id).await?
             }
         };
-        let membership_epoch = sqlx::query_scalar(
-            "INSERT INTO group_agents (workspace_id,group_id,agent_id,owner_id,owner_epoch,membership_epoch)
-             SELECT $1,$2,$3,$4,$5,coalesce(max(membership_epoch),0)+1 FROM group_agents
-              WHERE workspace_id=$1 AND group_id=$2 AND agent_id=$3
-             ON CONFLICT DO NOTHING RETURNING membership_epoch",
+        let membership_epoch = bind(
+            tx,
+            &self.workspace_id,
+            group,
+            &self.owner_id,
+            agent,
+            owner_epoch,
         )
-        .bind(&self.workspace_id).bind(group).bind(agent).bind(&self.owner_id).bind(owner_epoch)
-        .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(Error::IdentityConflict)?;
-        self.advance_policy(tx, group).await?;
+        .await?;
         Ok(Receipt::Joined {
             group_id: group.to_owned(),
             agent_id: agent.to_owned(),
@@ -238,6 +305,22 @@ impl Account {
         if user == self.owner_id {
             return Err(Error::Forbidden);
         }
+        self.revoke_member(tx, group, user, request).await?;
+        Ok(Receipt::Removed {
+            group_id: group.to_owned(),
+            user_id: user.to_owned(),
+        })
+    }
+
+    /// Both administrative removal and voluntary departure must hold the
+    /// group lock and fence all bindings at the same policy revision.
+    pub(super) async fn revoke_member(
+        &self,
+        tx: &mut Tx,
+        group: &str,
+        user: &str,
+        request: Uuid,
+    ) -> Result<()> {
         let member = sqlx::query_scalar(
             "UPDATE group_members SET active=false WHERE workspace_id=$1 AND group_id=$2
                 AND owner_id=$3 AND active AND role='member' RETURNING member_id",
@@ -249,14 +332,10 @@ impl Account {
         .await
         .map_err(db_error)?
         .ok_or(Error::NotFound)?;
-        let rev = self.advance_policy(tx, group).await?;
+        let rev = advance_policy(tx, &self.workspace_id, group).await?;
         self.fence(tx, "member", member, Some((group, rev)), request)
             .await?;
-        self.unbind(tx, group, user, None, rev, request).await?;
-        Ok(Receipt::Removed {
-            group_id: group.to_owned(),
-            user_id: user.to_owned(),
-        })
+        self.unbind(tx, group, user, None, rev, request).await
     }
 
     pub(super) async fn disable(
@@ -281,7 +360,7 @@ impl Account {
         .await
         .map_err(db_error)?
         .ok_or(Error::NotFound)?;
-        let rev = self.advance_policy(tx, group).await?;
+        let rev = advance_policy(tx, &self.workspace_id, group).await?;
         self.unbind(tx, group, &user, Some(agent), rev, request)
             .await?;
         Ok(Receipt::Disabled {

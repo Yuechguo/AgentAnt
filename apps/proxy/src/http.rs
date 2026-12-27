@@ -1,3 +1,4 @@
+mod access;
 mod contexts;
 mod experts;
 mod flow;
@@ -7,6 +8,7 @@ mod knowledge;
 mod library;
 mod limits;
 mod models;
+mod portal;
 mod receipts;
 mod registry;
 pub(crate) mod sse;
@@ -42,13 +44,23 @@ struct App {
     streams: sse::Subscriptions,
 }
 
-pub fn router(db: Database, drain: watch::Receiver<bool>) -> Router {
+pub fn router(db: Database, drain: watch::Receiver<bool>, intranet: bool) -> Router {
     let app = App {
         streams: sse::Subscriptions::new(db.clone(), drain),
         db,
     };
+    let self_service = if intranet {
+        access::routes()
+            .merge(portal::routes())
+            // Includes two 1 KiB literals with worst-case JSON escaping.
+            .layer(DefaultBodyLimit::max(16 * 1024))
+    } else {
+        Router::new()
+    };
     let api = Router::new()
         .route("/capabilities", get(capabilities))
+        .route("/access/config", get(access::config))
+        .merge(self_service)
         .merge(identity::routes())
         .merge(flow::routes())
         .merge(knowledge::routes())

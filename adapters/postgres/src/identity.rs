@@ -1,8 +1,10 @@
 //! The upstream proof, Owner login and group session are distinct credentials.
-//! Only a human login can change group membership.
+//! The intranet portal also supports narrowly scoped, human-approved actions.
 
+pub mod access;
 mod federation;
 mod membership;
+mod portal;
 
 use super::{Database, Tx, db_error};
 use ant_application::{

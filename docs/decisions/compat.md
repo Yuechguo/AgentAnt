@@ -16,13 +16,21 @@ python3 -B tests/contracts/check.py --bundle model > "$out/model.openapi.yaml"
 
 协作 API 应使用 `spec("ant")` 或以上导出文件。`contracts/ant.openapi.yaml` 仅含原 22 个操作和公共组件。检查器合入 `contracts/parts/*.yaml` 的全部路径与组件，拒绝覆盖、同形路径、重复操作、缺失片段、外部或悬空引用；导出文件只含文档内引用。导入 API 使用独立回环监听和站点 Bearer。模型转发协议单独导出；其默认开关仍为关。`model_controls` 不代表可以调用模型。
 
-`make contracts` 还检查 Cargo 依赖边界、版本锁和 `0001_collaboration` 至 `0020_federation` 的双向迁移文件。它逐项对照[设计接口清单](../agent-ant-memory-design.md#contracts)与三份协议的方法、路径和示例查询参数名，拒绝清单遗漏、重复或引用未知操作。仅验证组合和样例无需构建；后两项需当前实验构建，最后一项还需一次性 PostgreSQL 沙箱：
+`make contracts` 还检查 Cargo 依赖边界、版本锁和 `0001_collaboration` 至 `0022_intranet`（含 `0021_team_portal`）的双向迁移文件。它逐项对照[设计接口清单](../agent-ant-memory-design.md#contracts)与三份协议的方法、路径和示例查询参数名，拒绝清单遗漏、重复或引用未知操作。仅验证组合和样例无需构建；后两项需当前实验构建，最后一项还需一次性 PostgreSQL 沙箱：
 
 ```sh
+python3 -B -m unittest discover -s tests/contracts -p test_intranet_contract.py -v
 python3 -B -m unittest discover -s tests/lab -p test_compat.py -k ContractBundle -v
 python3 -B -m unittest discover -s tests/lab -p test_compat.py -k ClientCompatibility -k CollectorCompatibility -v
 python3 -B -m unittest discover -s tests/lab -p test_compat.py -k ProxyCompatibility -v
 ```
+
+## 内网自助接入的兼容边界
+
+[内网片段](../../contracts/parts/intranet.yaml)只新增操作，不改 D03 样例、`capabilities` 功能集合、`/logins` 或 `resolve`。只有 `GET /ant/v1/access/config` 跨模式可用；其余 16 项标记 `x-intranet-only: true`，本机和企业模式不挂载。旧代理没有此接口、模式不是 `intranet` 或返回的 `origin` 不匹配预先信任的 HTTPS 源时，不能发送密码或设备码。
+
+- 检查器只在该片段允许 5 个免 Bearer 的方法和路径：`GET /access/config` 以及 `POST /access/register`、`/access/login`、`/access/devices`、`/access/poll`（均加 `/ant/v1`）。其余 12 项中，`POST /access/disconnect` 和 `POST /me/group-creations` 只接受 Agent 会话，另 10 项只接受 Owner 登录。不能按路径前缀或操作名放行。
+- 每次 `POST`、`DELETE` 都用新 `Idempotency-Key`，包括轮询和复核。注册和密码登录的 `201` 必须包含首次令牌，同键重放返回 `409`，与旧 `/logins` 的无令牌重放不同。设备轮询仅 `ready` 返回一次 Agent 令牌，不返回 Owner 令牌。`--wire-only` 按 UTF-8 字节数检查自定义格式 `intranet-password`；通用 JSON Schema 的字符数限制不能替代此检查。
 
 ## 如何判断兼容
 
@@ -40,5 +48,7 @@ python3 -B -m unittest discover -s tests/lab -p test_compat.py -k ProxyCompatibi
 静态 DDL 配对不能证明数据保留。带数据升级、回填、回退和再升级由 [SQLx 实验入口](../../adapters/postgres/examples/lab_migrate.rs)另验。旧导入草案从未启用；站点协商测试不是旧 Collector 对新版服务的互通证明。
 
 原生协作先迁移、赋权，再滚动更新 Proxy、Worker 和客户端。确认 `registry`、`workflows` 已公开后才启用相应命令。旧 Worker 的空提示仍可补读；群发扩容须在全部旧实例退出后进行。已有主体映射、工作流、委托、定时计划或服务记录时，对应迁移会拒绝降级，见[带数据回退保护](../../tests/lab/test_registry.py)。关闭新入口不等于清空历史状态，也不能把联邦身份切成合成签发。
+
+内网模式单独建库和恢复，不能改为本机或企业模式接管。已有入组申请或代建组授权时，[0021](../../db/migrations/0021_team_portal.down.sql) 拒绝回退；已有内网账号、设备授权或自助注册策略时，[0022](../../db/migrations/0022_intranet.down.sql) 拒绝回退。
 
 D03 没有可混跑的 Collector，也不是 G1 受支持版本。共同子集通过不代表旧应用可接管含新授权、受保护正文或自动处理状态的库。发布前须保留上一受支持版（首发用 G1）及匹配数据库，双向配对，核对可见对象、投递、任务归属、事件和批次水位；在扩表兼容读取、回填校验、切换写入各阶段演练应用回退。含新引用、回执、来源跟随、删除墓碑或处理证据时禁止直接删表降级。旧实例退出且回退窗口结束后才可清理旧结构。

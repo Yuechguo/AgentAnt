@@ -1,0 +1,60 @@
+.intranet-login { grid-template-columns: minmax(0, 1fr); }
+.intranet-login .entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
+  align-items: center;
+  gap: clamp(2rem, 7vw, 6rem);
+  width: min(100%, 940px);
+}
+.intranet-login .intro h1 { font-size: clamp(2rem, 4vw, 3rem); }
+.intranet-login .intro p { font-size: 1.08rem; }
+.intranet-login .intro a { color: var(--green); font-weight: 600; text-underline-offset: .2em; }
+.intranet-login ol { counter-reset: connect; margin-top: 1.4rem; overflow: visible; max-height: none; }
+.intranet-login li { position: relative; border: 0; padding: .65rem 0 .65rem 2.7rem; counter-increment: connect; }
+.intranet-login li::before {
+  content: counter(connect);
+  position: absolute;
+  top: .5rem;
+  left: 0;
+  width: 1.9rem;
+  line-height: 1.9rem;
+  text-align: center;
+  background: white;
+  color: var(--green);
+  border-radius: 50%;
+  font-weight: 700;
+}
+.intranet-login label, .intranet-login .primary { margin-top: 0; }
+.intranet-login fieldset small { margin-top: -.65rem; }
+.intranet-login .privacy { align-items: flex-start; }
+.intranet-login .privacy span { min-width: 0; }
+
+.account-page { display: block; margin: 0; }
+.account-page:disabled { opacity: 1; }
+.account-page > [role] { margin-bottom: 1rem; }
+.account .group-layout { grid-template-columns: minmax(285px, .85fr) minmax(0, 1.65fr); }
+.account .agent-line { margin-top: .65rem; }
+.account form button { min-height: 3.1rem; }
+.account form fieldset { margin-top: 1rem; }
+.account form fieldset:has(> button:nth-child(2):last-child) {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .7rem;
+}
+.account form label { flex: 1 1 13rem; }
+.account form button { flex: 1 0 auto; }
+.account .code-entry input { font-family: ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.account .code-entry input::placeholder { font-family: system-ui, sans-serif; letter-spacing: normal; text-transform: none; }
+.account .onboarding p { font-size: 1rem; }
+.account .banner { overflow-wrap: anywhere; }
+
+@media (max-width: 800px) {
+  .intranet-login .entry { max-width: 440px; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .intranet-login .intro :is(ol, .stamp) { display: none; }
+  .intranet-login .intro p { margin-top: .55rem; font-size: 1rem; }
+  .account .group-layout { grid-template-columns: minmax(0, 1fr); }
+  .account button { min-height: 40px; }
+  .account .identity { align-items: start; }
+  .account .identity .owner { margin-left: 0; }
+}

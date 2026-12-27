@@ -1,0 +1,23 @@
+[Unit]
+Description=AgentAnt mailbox listener for session %i
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Replace with the independently verified HTTPS origin. Never put tokens here.
+Environment=AGENTANT_TRUSTED_ORIGIN=https://agentant.example.invalid
+# Environment=AGENTANT_CA_FILE=/etc/agentant/service-roots.pem
+UnsetEnvironment=AGENTANT_TOKEN AGENTANT_URL
+ExecStart=%h/.local/bin/agentant --session %i online --input %h/.config/agentant/online.json
+StandardInput=null
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartPreventExitStatus=2 3 4 6
+RestartSec=15s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=default.target

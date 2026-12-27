@@ -24,7 +24,7 @@ pub struct Selection {
     /// Select an Owner by ID, not by local username.
     #[arg(long, global = true)]
     owner: Option<String>,
-    /// Required at login. Grants on other devices remain independent.
+    /// Required at login; defaults to desk for a new onboard request.
     #[arg(long, global = true)]
     device: Option<String>,
     /// Select a particular login if the same device has several.
@@ -46,6 +46,8 @@ pub struct Selection {
 
 #[derive(Subcommand)]
 pub enum Identity {
+    /// Request browser approval for --agent and --group at AGENTANT_TRUSTED_ORIGIN.
+    Onboard(crate::onboard::Onboard),
     /// Exchange a private, single-line credential for a device login.
     Login {
         /// Synthetic proof for a loopback HTTP lab only.
@@ -66,7 +68,7 @@ pub enum Identity {
         #[arg(long)]
         key: Option<String>,
     },
-    /// End the selected login and all sessions it issued.
+    /// End an Owner login, or disconnect a browser-approved device with --session.
     Logout {
         #[arg(long)]
         key: Option<String>,
@@ -78,7 +80,7 @@ pub enum Identity {
     /// Register an Agent owned by the logged-in person.
     #[command(subcommand)]
     Agent(Agent),
-    /// Manage group membership as the logged-in person.
+    /// Manage groups as the logged-in person, or use an explicit Agent grant.
     #[command(subcommand)]
     Group(Group),
     /// Issue or revoke an Agent session.
@@ -99,6 +101,14 @@ pub enum Agent {
 pub enum Group {
     Create {
         group: String,
+        #[arg(long)]
+        key: String,
+    },
+    /// Use --session and the Owner's one-group grant, without an Owner credential.
+    CreateDelegated {
+        group: String,
+        #[arg(long, value_name = "GRANT_ID")]
+        grant: Uuid,
         #[arg(long)]
         key: String,
     },
@@ -151,6 +161,11 @@ pub struct Context {
     select: Selection,
 }
 
+struct Selected {
+    login: Option<Saved<Login>>,
+    session: Saved<ant_client::Session>,
+}
+
 pub struct Bound {
     pub client: Client,
     pub group: String,
@@ -183,7 +198,7 @@ fn matches(want: &Option<String>, actual: &str) -> bool {
     want.as_deref().is_none_or(|s| s == actual)
 }
 
-fn now() -> CliResult<u64> {
+pub(super) fn now() -> CliResult<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| CliError::Store)?
@@ -263,12 +278,9 @@ impl Context {
             && self.select.login.is_none_or(|id| id == m.login_id)
     }
 
-    fn profile(&self) -> CliResult<(Store, Profile)> {
-        let store = Store::open(&self.base, false)?;
-        let now = now()?;
+    fn choose_profile(&self, profiles: Vec<Profile>, now: u64) -> CliResult<Profile> {
         // A group or Agent name alone must not switch the Owner or device.
-        let candidates = store
-            .profiles()?
+        let candidates = profiles
             .into_iter()
             .filter(|p| {
                 let m = &p.login.metadata;
@@ -280,7 +292,12 @@ impl Context {
                         .is_none_or(|id| p.sessions.iter().any(|s| s.metadata.session_id == id))
             })
             .collect();
-        let profile = choose(candidates, |p| json!(p.login.metadata))?;
+        choose(candidates, |p| json!(p.login.metadata))
+    }
+
+    fn profile(&self) -> CliResult<(Store, Profile)> {
+        let store = Store::open(&self.base, false)?;
+        let profile = self.choose_profile(store.read()?.profiles, now()?)?;
         Ok((store, profile))
     }
 
@@ -303,17 +320,39 @@ impl Context {
         Ok(self.owner()?.0)
     }
 
-    fn selected(
-        &self,
-        group: Option<&str>,
-    ) -> CliResult<(Saved<Login>, Saved<ant_client::Session>)> {
+    fn selected(&self, group: Option<&str>) -> CliResult<Selected> {
         if group.is_some_and(|g| !valid_id(g) || !matches(&self.select.scope_group, g)) {
             return Err(Error::InvalidInput("invalid or conflicting group").into());
         }
-        let (_, p) = self.profile()?;
+        let data = Store::open(&self.base, false)?.read()?;
         let now = now()?;
-        let sessions = p
-            .sessions
+        // Browser-approved sessions are opt-in by ID. Never use the inert
+        // parent login_id to select an Owner, even on a shared origin.
+        let (login, sessions) = if let Some(device) = data
+            .devices
+            .into_iter()
+            .find(|d| Some(d.metadata.session_id) == self.select.session)
+        {
+            let m = device.metadata;
+            if self.select.login.is_some()
+                || !matches(&self.select.workspace, &m.workspace_id)
+                || !matches(&self.select.owner, &m.owner_id)
+                || !matches(&self.select.device, &m.device_id)
+            {
+                return Err(Error::Authentication.into());
+            }
+            (
+                None,
+                vec![Saved {
+                    metadata: m.into(),
+                    token: device.token,
+                }],
+            )
+        } else {
+            let profile = self.choose_profile(data.profiles, now)?;
+            (Some(profile.login), profile.sessions)
+        };
+        let sessions = sessions
             .into_iter()
             .filter(|s| {
                 let m = &s.metadata;
@@ -324,8 +363,8 @@ impl Context {
                     && self.select.session.is_none_or(|id| id == m.session_id)
             })
             .collect();
-        let saved = choose(sessions, |s| json!(s.metadata))?;
-        Ok((p.login, saved))
+        let session = choose(sessions, |s| json!(s.metadata))?;
+        Ok(Selected { login, session })
     }
 
     pub fn session(&self, group: Option<&str>) -> CliResult<Client> {
@@ -337,7 +376,7 @@ impl Context {
         if self.legacy {
             return Ok(self.base.clone());
         }
-        Ok(self.base.with_token(&self.selected(group)?.1.token)?)
+        Ok(self.base.with_token(&self.selected(group)?.session.token)?)
     }
 
     pub async fn bound(&self, group: Option<&str>) -> CliResult<Bound> {
@@ -354,11 +393,13 @@ impl Context {
                 session: None,
             });
         }
-        let (login, s) = self.selected(group)?;
-        let proof = match self.select.confirm_owner {
-            None => None,
-            Some(id) if id == login.metadata.login_id => Some(self.base.with_token(&login.token)?),
-            Some(_) => return Err(Error::OwnerRequired.into()),
+        let Selected { login, session: s } = self.selected(group)?;
+        let proof = match (self.select.confirm_owner, login) {
+            (None, _) => None,
+            (Some(id), Some(login)) if id == login.metadata.login_id => {
+                Some(self.base.with_token(&login.token)?)
+            }
+            _ => return Err(Error::OwnerRequired.into()),
         };
         Ok(Bound {
             client: self.base.with_token(&s.token)?,
@@ -507,7 +548,7 @@ impl Context {
         };
         let client = self.base.with_token(&credential)?;
         let store = Store::open(&self.base, true)?;
-        store.profiles()?; // Refuse an unsafe destination before requesting a grant.
+        store.read()?; // Refuse an unsafe destination before requesting a grant.
         let receipt = client.login(device, &key_or_new(key)).await?;
         if let LoginReceipt::LoggedIn(g) = &receipt {
             if !self.matches_login(&g.metadata)
@@ -530,6 +571,23 @@ impl Context {
 
     pub async fn run(mut self, command: Identity) -> CliResult<u8> {
         let receipt = match command {
+            Identity::Onboard(command) => {
+                let s = self.select;
+                if !self.base.is_https()
+                    || s.workspace.is_some()
+                    || s.owner.is_some()
+                    || s.login.is_some()
+                    || s.session.is_some()
+                    || s.confirm_owner.is_some()
+                {
+                    return Err(Error::InvalidInput(
+                        "onboard requires HTTPS AGENTANT_TRUSTED_ORIGIN without Owner or session selectors",
+                    ).into());
+                }
+                return command
+                    .run(&self.base, s.acting_agent, s.scope_group, s.device)
+                    .await;
+            }
             Identity::Login {
                 proof_file,
                 access_token_file,
@@ -541,6 +599,21 @@ impl Context {
             }
             Identity::Init { key } => return self.init(key).await,
             Identity::Logout { key } => {
+                if let Some(id) = self.select.session {
+                    let selected = self.selected(None)?;
+                    if selected.login.is_some() || self.select.confirm_owner.is_some() {
+                        return Err(Error::InvalidInput(
+                            "logout with --session requires a browser-approved device only",
+                        )
+                        .into());
+                    }
+                    self.base
+                        .with_token(&selected.session.token)?
+                        .disconnect_device(&key_or_new(key))
+                        .await?;
+                    Store::open(&self.base, false)?.disconnect(id)?;
+                    return Ok(emit(&json!({"status":"disconnected"})));
+                }
                 let (client, login, store) = self.owner()?;
                 let receipt = client.logout(login.login_id, &key_or_new(key)).await?;
                 store.logout(login.login_id)?;
@@ -554,6 +627,20 @@ impl Context {
             Identity::Group(group) => match group {
                 Group::Create { group, key } => {
                     self.owner_client()?.create_group(&group, &key).await?
+                }
+                Group::CreateDelegated { group, grant, key } => {
+                    if self.select.session.is_none() || self.select.confirm_owner.is_some() {
+                        return Err(Error::InvalidInput(
+                            "create-delegated requires --session without Owner confirmation",
+                        )
+                        .into());
+                    }
+                    let scope = self.bound(None).await?;
+                    let receipt = scope
+                        .client
+                        .create_group_delegated(&group, &scope.agent, grant, &key)
+                        .await?;
+                    return Ok(emit(&receipt));
                 }
                 Group::Invite { group, user, key } => {
                     self.owner_client()?.invite(&group, &user, &key).await?

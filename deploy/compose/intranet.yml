@@ -1,0 +1,32 @@
+# Use only with docker-compose.yml and a dedicated, reviewed deployment
+# directory. Never reuse a local or enterprise project. See deploy/intranet.md.
+name: agentant-intranet
+
+services:
+  migrate:
+    environment:
+      AGENTANT_DEPLOYMENT: intranet
+  proxy:
+    environment:
+      AGENTANT_INTRANET_ORIGIN: ${AGENTANT_INTRANET_ORIGIN:?Specify the canonical intranet HTTPS origin}
+    ports: !override
+      - target: 8443
+        published: "443"
+        host_ip: ${AGENTANT_HTTPS_IP:?Specify the approved host IPv4 address}
+  gateway:
+    volumes:
+      - type: bind
+        source: ${AGENTANT_TEAM_DIR:?Set absolute path to the private intranet directory}/gateway.conf
+        target: /etc/nginx/agentant.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${AGENTANT_TEAM_DIR}/tls
+        target: /etc/agentant/tls
+        read_only: true
+        bind:
+          create_host_path: false
+    # The TLS listener never publishes the backend readiness endpoint.
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -tq -e stderr && wget -q -T 3 -O /dev/null http://127.0.0.1:8787/readyz"]

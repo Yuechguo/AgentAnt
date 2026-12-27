@@ -4,6 +4,7 @@ mod connector;
 mod events;
 mod identity;
 mod model;
+mod onboard;
 pub mod runtime;
 mod workflow;
 
@@ -13,6 +14,7 @@ pub use connector::ProxyConnector;
 pub use events::{Event, EventType, Events};
 pub use identity::*;
 pub use model::*;
+pub use onboard::*;
 use reqwest::{
     Method, RequestBuilder, Response, StatusCode,
     header::{AUTHORIZATION, HeaderValue},
@@ -290,13 +292,18 @@ impl Client {
         Ok(request)
     }
 
-    fn keyed(&self, method: Method, path: &[&str], key: &str) -> Result<RequestBuilder> {
+    fn key_header(key: &str) -> Result<HeaderValue> {
         if !identifier(key) {
             return Err(Error::InvalidInput("invalid Idempotency-Key"));
         }
         let mut header = HeaderValue::from_str(key)
             .map_err(|_| Error::InvalidInput("invalid Idempotency-Key"))?;
         header.set_sensitive(true);
+        Ok(header)
+    }
+
+    fn keyed(&self, method: Method, path: &[&str], key: &str) -> Result<RequestBuilder> {
+        let header = Self::key_header(key)?;
         Ok(self
             .request(method, path)?
             .header("Idempotency-Key", header))

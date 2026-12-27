@@ -14,7 +14,7 @@ import { Support } from './Support'
 import { Tasks } from './Tasks'
 import { WorkflowConsole } from './WorkflowConsole'
 
-export function Workbench({ session }: { session: Session }) {
+export function Workbench({ session, attachOwner }: { session: Session; attachOwner?: () => void }) {
   const { has, support, binding } = session
   const [page, setPage] = useState<Page>(support ? 'FDE support' : 'Mail')
   const [task, selectTask] = useState('')
@@ -43,6 +43,12 @@ export function Workbench({ session }: { session: Session }) {
   }
   function addOwner() {
     setError('')
+    if (attachOwner) {
+      attachOwner()
+      setOwner(true)
+      reset()
+      return
+    }
     setEntering(true)
     proof.current?.focus()
   }
@@ -65,7 +71,7 @@ export function Workbench({ session }: { session: Session }) {
         <span>Group <strong>{binding.group_id}</strong></span>
         {(pages.length > 1 || has('experts')) && <button type="button" className="secondary owner" disabled={locked}
           aria-expanded={entering} onClick={() => owner ? changeProof() : entering ? setEntering(false) : addOwner()}>
-          <Icon name="lock" />{owner ? 'Remove Owner proof' : entering ? 'Cancel proof' : 'Owner proof'}
+          <Icon name="lock" />{owner ? 'Remove Owner proof' : attachOwner ? 'Use Owner login' : entering ? 'Cancel proof' : 'Owner proof'}
         </button>}
       </div>
       {entering && <form className="panel proof" autoComplete="off" onSubmit={event => {
@@ -95,7 +101,7 @@ export function Workbench({ session }: { session: Session }) {
         {page === 'Sources' && <Sources />}
         {page === 'Library' && <Library />}
         {page === 'Private model' && <Models />}
-        {page === 'Session' && <SessionPanel />}
+        {page === 'Session' && <SessionPanel intranet={!!attachOwner} />}
         {support && (has('experts') ? <Support /> : <section className="panel"><h2>FDE support</h2>
           <p>This proxy does not advertise expert support. Switch to an authorized support session on a compatible proxy.</p>
         </section>)}
@@ -106,7 +112,7 @@ export function Workbench({ session }: { session: Session }) {
 
 const audit = v.object({ events: v.array(v.object({ operation: v.string(), request_id: uuid, at: v.string() })) })
 
-function SessionPanel() {
+function SessionPanel({ intranet }: { intranet: boolean }) {
   const { session, owner, commit } = useDesk()
   const identity = useRead(session.identity)
   const id = identity.data
@@ -126,7 +132,8 @@ function SessionPanel() {
         <dt>Session</dt><dd><code>{id.session_id}</code></dd>
         <dt>Inbox view</dt><dd><code>{id.view_id}</code></dd>
       </dl>}
-      <p>Switch sessions to clear temporary credentials and drafts. Switching does not revoke the server session.</p>
+      <p>{intranet ? 'Close the Workbench to revoke this session and discard its drafts.' :
+        'Switch sessions to clear temporary credentials and drafts. Switching does not revoke the server session.'}</p>
       <p>Missing an action? Check this group's permissions and the proxy version. Optional features require separate approval.</p>
       {session.has('receipts') && <div className="subpanel">
         <h3>Mail automation</h3>

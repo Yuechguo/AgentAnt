@@ -1,6 +1,6 @@
 //! Opt-in processing for a single, unreferenced, two-party question.
-//! The notification worker is never an executor. No HTTP operation may
-//! provision a runtime, sender, approvals or tools.
+//! The notification worker is never an executor. The opt-in intranet
+//! approval permits one exact question and one literal answer, no tools.
 
 use super::{LockedDelivery, lock_delivery};
 use crate::{db_error, flow::Flow};
@@ -43,6 +43,7 @@ struct Approval {
     sender_epoch: i64,
     evidence_run: Option<Uuid>,
     evidence_asset: Option<String>,
+    listener_answer: Option<String>,
     replay_safe: bool,
     already_answered: bool,
     max_rounds: i32,
@@ -58,6 +59,7 @@ async fn authorize(f: &mut Flow, id: Uuid) -> Result<(LockedDelivery, Approval)>
     let a = &f.actor;
     let policy = sqlx::query_as::<_, Approval>(
         "SELECT p.approval_id,p.sender_id,p.sender_epoch,p.replay_safe,p.evidence_run,p.evidence_asset,
+                p.listener_answer,
                 p.max_rounds,p.hourly_calls,p.hourly_units,p.units_per_call,
                 EXISTS (SELECT FROM messages r
                          WHERE r.workspace_id=$1 AND r.group_id=$2 AND r.thread_id=m.thread_id
@@ -76,6 +78,11 @@ async fn authorize(f: &mut Flow, id: Uuid) -> Result<(LockedDelivery, Approval)>
             AND m.message_id=$7 AND m.to_agent_id=$3 AND m.kind='question'
             AND t.scope='agent' AND t.task_id IS NULL
             AND m.asset_refs='[]' AND m.context_refs='[]'
+            AND (p.listener_request IS NULL OR
+                 (m.reply_to IS NULL AND m.body=p.listener_request AND NOT EXISTS (
+                    SELECT FROM messages earlier WHERE (earlier.workspace_id,earlier.group_id,earlier.thread_id)
+                     =(m.workspace_id,m.group_id,m.thread_id)
+                     AND (earlier.created_at,earlier.message_id)<(m.created_at,m.message_id))))
             AND NOT EXISTS (SELECT FROM mail_pins x
                              WHERE x.workspace_id=$1 AND x.group_id=$2 AND x.message_id=$7)
             AND NOT EXISTS (SELECT FROM mail_processing x WHERE x.delivery_id=$9 AND
@@ -417,6 +424,11 @@ async fn reply(
 
 pub async fn process(mut f: Flow, id: Uuid, input: Processing) -> Result<Value> {
     let (letter, policy) = authorize(&mut f, id).await?;
+    if let Some(expected) = &policy.listener_answer
+        && !matches!(&input, Processing::Answer {body,..} if body==expected)
+    {
+        return Err(Error::Forbidden);
+    }
     let item = if matches!(input, Processing::Answer { .. }) {
         evidence(&mut f, &policy).await?
     } else {

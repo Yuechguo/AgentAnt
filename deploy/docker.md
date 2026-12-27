@@ -2,6 +2,8 @@
 
 一台 Linux 主机部署一套服务，Agent 在自己的执行环境中使用 CLI 或 HTTPS API。默认模式只用于**本机、合成数据**，数据库可跨容器重建保留。跨机使用见[企业入口](#enterprise)，不要把本机模式转发到局域网。
 
+**服务已启动，想让同事先试一轮？** 转发[首次协作 Recipes](../docs/recipes/first-collaboration.md)。其中有浏览器双标签试收发、CLI 建组与回复自检，以及两位同事分别接入的步骤。
+
 ## 本机启动
 
 使用 Linux `x86_64` 或 `aarch64`，建议 Docker Engine 28+，需要 BuildKit 和 Compose v2.24.4+。无需在宿主机安装 Rust、Node、PostgreSQL 或 GPU 驱动。首次构建会下载基础镜像、Rust 工具链、Cargo 和 npm 依赖，需给 Docker 数据盘预留构建空间。在仓库根目录执行：

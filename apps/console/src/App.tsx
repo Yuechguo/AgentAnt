@@ -1,9 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { accessMode, type AccessMode } from './accessMode'
 import { connect, explain, type Session } from './api'
+import { ConsoleHeader } from './ConsoleHeader'
 import { Icon } from './Icon'
+import { Intranet } from './Intranet'
 import { Workbench } from './Workbench'
 
 export function App() {
+  const [mode, setMode] = useState<AccessMode | undefined>(location.protocol === 'https:' ? undefined : 'legacy')
+  useEffect(() => {
+    if (location.protocol !== 'https:') return
+    const controller = new AbortController()
+    void accessMode(controller.signal).then(result => {
+      if (!controller.signal.aborted) setMode(result)
+    })
+    return () => controller.abort()
+  }, [])
+
+  if (!mode) return <main className="login"><p role="status">Checking console access…</p></main>
+  if (mode === 'mismatch') return <main className="login"><section className="panel">
+    <h1>Check the console address</h1>
+    <p role="alert">This is not the configured HTTPS origin. Ask your team for the trusted console link.</p>
+  </section></main>
+  return mode === 'legacy' ? <Sandbox /> : <Intranet origin={mode.origin} />
+}
+
+function Sandbox() {
   const input = useRef<HTMLInputElement>(null)
   const support = useRef<HTMLInputElement>(null)
   const active = useRef<AbortController | null>(null)
@@ -50,28 +72,9 @@ export function App() {
   }
 
   return <>
-    <header>
-      <div className="wrap row">
-        <div className="brand">
-          <svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34">
-            <rect width="34" height="34" rx="10" fill="currentColor" />
-            <g fill="white" transform="rotate(35 17 17)">
-              <path d="M15 10l-3-5m7 5 3-5m-9 11-5-3m13 3 5-3m-13 6-5 3m13-3 5 3"
-                stroke="white" strokeWidth="1.6" strokeLinecap="round" />
-              <circle cx="17" cy="11" r="3.6" /><circle cx="17" cy="17.5" r="2.4" />
-              <ellipse cx="17" cy="24" rx="3.5" ry="4" />
-            </g>
-          </svg>
-          AgentAnt <span className="sandbox">Sandbox</span>
-        </div>
-        <div className="row">
-          <a className="install-link" href="/console/install/" target="_blank" rel="noopener noreferrer">
-            <Icon name="download" />Install CLI &amp; skills
-          </a>
-          {session && <button className="secondary" onClick={() => end()}>{busy ? 'Cancel' : 'Switch session'}</button>}
-        </div>
-      </div>
-    </header>
+    <ConsoleHeader>
+      {session && <button className="secondary" onClick={() => end()}>{busy ? 'Cancel' : 'Switch session'}</button>}
+    </ConsoleHeader>
     {session && !busy ? <Workbench session={session} /> :
       <main className="login">
         <section className="panel">

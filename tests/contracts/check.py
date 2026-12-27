@@ -63,6 +63,31 @@ LEGACY = {
     "resolve": ("post", "/ant/v1/operations/resolve"),
     **{name: (method, "/ant/v1" + route) for name, (method, route, _) in IDENTITY.items()},
 }
+LEGACY_PUBLIC = {LEGACY[name] for name in ("healthz", "readyz", "capabilities")}
+
+# Only intranet.yaml can supply these exact method/path pairs. Public access
+# is never inferred from a prefix, an operation name or an omitted scheme.
+INTRANET = {
+    ("get", "/ant/v1/access/config"): ("access_config", "public", "200"),
+    ("post", "/ant/v1/access/register"): ("access_register", "public", "201"),
+    ("post", "/ant/v1/access/login"): ("access_login", "public", "201"),
+    ("post", "/ant/v1/access/devices"): ("access_devices", "public", "201"),
+    ("post", "/ant/v1/access/poll"): ("access_poll", "public", "200"),
+    ("post", "/ant/v1/access/review"): ("access_review", "ownerBearer", "200"),
+    ("post", "/ant/v1/access/decide"): ("access_decide", "ownerBearer", "201"),
+    ("post", "/ant/v1/access/disconnect"): ("access_disconnect", "syntheticBearer", "200"),
+    ("get", "/ant/v1/me/devices"): ("my_devices", "ownerBearer", "200"),
+    ("get", "/ant/v1/me/team/{g}"): ("team", "ownerBearer", "200"),
+    ("post", "/ant/v1/me/team/{g}/apply"): ("team_apply", "ownerBearer", "201"),
+    ("post", "/ant/v1/me/team/{g}/review"): ("team_review", "ownerBearer", "201"),
+    ("post", "/ant/v1/me/team/{g}/leave"): ("team_leave", "ownerBearer", "201"),
+    ("get", "/ant/v1/me/group-grants"): ("my_group_grants", "ownerBearer", "200"),
+    ("post", "/ant/v1/me/group-grants"): ("issue_group_grant", "ownerBearer", "201"),
+    ("delete", "/ant/v1/me/group-grants/{id}"): ("revoke_group_grant", "ownerBearer", "200"),
+    ("post", "/ant/v1/me/group-creations"): ("redeem_group_grant", "syntheticBearer", "201"),
+}
+INTRANET_PUBLIC = {route for route, (_, scope, _) in INTRANET.items() if scope == "public"}
+INTRANET_PATHS = {path for _, path in INTRANET}
 FEATURES = [
     "direct_messages", "inbox", "claim", "resolve", "events", "identity",
     "group_messages", "task_messages", "message_threads",
@@ -70,13 +95,14 @@ FEATURES = [
     "experts", "model_controls", "pinned_references", "audit", "registry", "workflows",
 ]
 # Do not export a partial API that still advertises all the capabilities.
-REQUIRED_PARTS = {"contexts", "experts", "knowledge", "library", "models", "receipts", "tasks",
+REQUIRED_PARTS = {"contexts", "experts", "intranet", "knowledge", "library", "models", "receipts", "tasks",
                   "registry", "workflows"}
 MIGRATIONS = (
     "0001_collaboration", "0002_identity", "0003_jobs", "0004_mail", "0005_flow", "0006_knowledge",
     "0007_tasks", "0008_receipts", "0009_contexts", "0010_experts", "0011_library", "0012_models",
     "0013_references", "0014_limits", "0015_follow", "0016_answer_evidence",
     "0017_notifications", "0018_registry", "0019_workflows", "0020_federation",
+    "0021_team_portal", "0022_intranet",
 )
 
 # Production edges only. A new workspace member requires an explicit decision
@@ -156,15 +182,27 @@ def load_yaml(path):
 
 
 def add_part(doc, part, filename):
-    """Allow additive paths and components only, never defaults, servers or authentication."""
+    """Allow additive paths and components only, never defaults, servers or security schemes."""
     require(part.keys() <= {"paths", "components"} and isinstance(part.get("paths"), dict) and part["paths"],
             f"Expected paths and optional components in {filename}")
     components = part.get("components", {})
     require(isinstance(components, dict) and components.keys() <= {"schemas", "parameters", "responses"},
             f"Unexpected component section in {filename}")
-    for path in part["paths"]:
-        require(path.startswith(("/ant/v1/groups/{g}/", "/ant/v1/me/")) or path == "/ant/v1/groups/{g}",
-                f"Not a collaboration route in {filename}: {path}")
+    for path, methods in part["paths"].items():
+        require(isinstance(methods, dict) and methods and all(isinstance(op, dict) for op in methods.values()),
+                f"Expected operations in {filename}: {path}")
+        if filename != "intranet.yaml":
+            require(path not in INTRANET_PATHS and (path.startswith(("/ant/v1/groups/{g}/", "/ant/v1/me/"))
+                    or path == "/ant/v1/groups/{g}"), f"Not a collaboration route in {filename}: {path}")
+            for op in methods.values():
+                security = op.get("security", doc.get("security"))
+                require(security and all(security) and "x-intranet-only" not in op,
+                        f"Unexpected access policy in {filename}: {path}")
+    if filename == "intranet.yaml":
+        routes = {(verb, path): op.get("operationId")
+                  for path, methods in part["paths"].items() for verb, op in methods.items()}
+        require(routes == {route: name for route, (name, _, _) in INTRANET.items()},
+                "Missing or unexpected intranet operation")
     for group, incoming in (("paths", part["paths"]), *components.items()):
         dest = doc["paths"] if group == "paths" else doc["components"][group]
         require(isinstance(incoming, dict), f"Expected {group} mapping in {filename}")
@@ -222,8 +260,17 @@ def check_refs(doc, node, in_schema=False):
             check_refs(doc, child, in_schema)
 
 
+FORMATS = FormatChecker()
+
+
+@FORMATS.checks("intranet-password", raises=UnicodeEncodeError)
+def intranet_password(value):
+    # JSON Schema minLength/maxLength count Unicode code points, not UTF-8 bytes.
+    return not isinstance(value, str) or 12 <= len(value.encode("utf-8")) <= 128
+
+
 def validator(doc, schema):
-    return Draft202012Validator({"components": doc["components"], **schema}, format_checker=FormatChecker())
+    return Draft202012Validator({"components": doc["components"], **schema}, format_checker=FORMATS)
 
 
 def component(doc, name):
@@ -285,8 +332,13 @@ def check_document(doc):
             require(all(re.fullmatch(r"[1-5]\d\d|default", code) for code in responses),
                     f"Invalid response status: {key}")
             require(any(code.startswith("2") for code in responses), f"No success response: {key}")
-            if path not in {"/healthz", "/readyz", "/ant/v1/capabilities"}:
-                require(op.get("security", doc.get("security")), f"No authentication: {key}")
+            route = (method, path)
+            if route in LEGACY_PUBLIC or route in INTRANET_PUBLIC:
+                require(op.get("security") == [], f"Expected explicit public access: {key}")
+            else:
+                security = op.get("security", doc.get("security"))
+                require(security and all(security), f"No authentication: {key}")
+            if route not in LEGACY_PUBLIC:
                 require(responses.get("default") == {"$ref": "#/components/responses/Error"},
                         f"Missing safe default error: {key}")
             if method != "get":
@@ -301,6 +353,9 @@ def check_document(doc):
 
 def check_public(doc, ops):
     require(LEGACY.items() <= ops.items(), "Missing or changed legacy operation")
+    if INTRANET_PATHS & doc["paths"].keys():
+        require(all(ops.get(name) == route for route, (name, _, _) in INTRANET.items()),
+                "Incomplete intranet operation inventory")
     discovery = json_wire(doc, doc["paths"]["/ant/v1/capabilities"]["get"]["responses"]["200"])
     require(discovery.is_valid(sample("capabilities")) and sample("capabilities")["features"] == FEATURES
             and doc["components"]["schemas"]["Capabilities"]["properties"]["features"]["examples"] == [FEATURES],
@@ -311,7 +366,19 @@ def check_public(doc, ops):
 
     for name, (method, path) in ops.items():
         op = doc["paths"][path][method]
-        if name in {"healthz", "readyz", "capabilities"}:
+        route = (method, path)
+        created = name in LEGACY and method == "post" and name not in {"resolve", "claim_item"}
+        success = "201" if created else "200"
+        if path in INTRANET_PATHS or path.startswith("/ant/v1/access/"):
+            require(route in INTRANET and INTRANET[route][0] == name, f"Unexpected intranet route: {name}")
+            _, scope, success = INTRANET[route]
+            security = [] if route in INTRANET_PUBLIC else [{scope: []}]
+            require("security" in op and op.get("x-intranet-only", False) is (name != "access_config"),
+                    f"Missing or wrong intranet boundary: {name}")
+            require(("requestBody" in op) == (method == "post"), f"Wrong intranet body: {name}")
+            if name in {"access_register", "access_login"}:
+                require("409" in op["responses"], f"Missing replay conflict: {name}")
+        elif route in LEGACY_PUBLIC:
             security = []
         elif name == "login":
             security = [{"syntheticProof": []}]
@@ -325,12 +392,10 @@ def check_public(doc, ops):
         else:
             security = [{"syntheticBearer": []}]
         require(op.get("security", doc["security"]) == security, f"Wrong bearer scope: {name}")
-        if security:
+        if route not in LEGACY_PUBLIC:
             for code, response in op["responses"].items():
                 if not code.startswith("2"):
                     require(response == {"$ref": "#/components/responses/Error"}, f"Unsafe {code} response: {name}")
-        created = name in LEGACY and method == "post" and name not in {"resolve", "claim_item"}
-        success = "201" if created else "200"
         require({code for code in op["responses"] if code.startswith("2")} == {success}, f"Wrong status: {name}")
         if method in {"post", "put", "patch"}:
             require("requestBody" in op and closed_request(doc, op["requestBody"]["content"]["application/json"]["schema"]),
@@ -342,9 +407,12 @@ def check_public(doc, ops):
             require(any(schema.get(k) for k in ("properties", "items", "allOf", "oneOf", "anyOf")),
                     f"Unspecified JSON success response: {name}")
         for param in parameters(doc, op):
+            if route in INTRANET:
+                require(param["in"] == "path" or (method != "get" and param["in"] == "header"
+                        and param["name"] == "Idempotency-Key"), f"Extra intranet parameter: {name}")
             if param["in"] == "path":
-                if name in LEGACY or param["name"] in {"g", "t", "agent"}:
-                    kind = "UUID" if name in {"logout", "revoke_session"} else "Identifier"
+                if name in LEGACY or route in INTRANET or param["name"] in {"g", "t", "agent"}:
+                    kind = "UUID" if name in {"logout", "revoke_session", "revoke_group_grant"} else "Identifier"
                     require(param["schema"] == {"$ref": f"#/components/schemas/{kind}"}, f"Wrong path ID: {name}")
                 else:
                     wire = validator(doc, param["schema"])
@@ -361,18 +429,25 @@ def check_fields(wire, data, label, optional=()):
         if field not in optional:
             require(not wire.is_valid({k: v for k, v in data.items() if k != field}), f"Missing {label}.{field} allowed")
         if field.endswith("_id"):
-            invalid = "not-a-uuid" if field in {"login_id", "session_id", "invitation_id", "request_id"} else ".."
+            uuids = {"login_id", "session_id", "invitation_id", "request_id", "grant_id"}
+            invalid = "not-a-uuid" if field in uuids else ".."
             require(not wire.is_valid({**data, field: invalid}), f"Unchecked {label}.{field}")
         if isinstance(value, list) and value:
             leaked = {**value[0], "token": "unexpected"}
             require(not wire.is_valid({**data, field: [leaked]}), f"Token allowed in {label}.{field}")
     if "membership_epoch" in data:
         require(not wire.is_valid({**data, "membership_epoch": 0}), f"Invalid {label} membership epoch allowed")
+    if "expires_at" in data:
+        require(not any(wire.is_valid({**data, "expires_at": v}) for v in (-1, 1.5, "tomorrow")),
+                f"Invalid {label} Unix deadline allowed")
+    if "token" in data:
+        require(not any(wire.is_valid({**data, "token": v}) for v in (None, "")), f"Empty {label} token allowed")
     if "status" in data:
         require(not wire.is_valid({**data, "status": "other"}), f"Unknown {label} status allowed")
     # Use well-typed values: rejection must not depend on an invalid role or epoch.
     extra_fields = {"owner_id": "other", "workspace_id": "other", "agent_id": "other",
-                    "membership_epoch": 1, "role": "owner", "token": "unexpected"}
+                    "membership_epoch": 1, "role": "owner", "token": "unexpected",
+                    "owner_token": "unexpected", "device_code": "a" * 64, "password": "x" * 12}
     for extra, value in extra_fields.items():
         if extra not in data:
             require(not wire.is_valid({**data, extra: value}), f"Unexpected {label}.{extra} allowed")
@@ -427,6 +502,112 @@ def check_identity(doc):
         check_fields(error, failure, name)
         require(failure["code"] == name and failure["retryable"] is False
                 and not error.is_valid({**failure, "result": sample("issued")}), "Unsafe authorization error")
+
+
+def check_intranet(doc):
+    """Check the actual request and success schemas, including credential-free branches."""
+    requests, replies = {}, {}
+    for (method, path), (name, _, success) in INTRANET.items():
+        op = doc["paths"][path][method]
+        if method == "post":
+            requests[name] = json_wire(doc, op["requestBody"])
+        replies[name] = json_wire(doc, op["responses"][success])
+
+    def exchange(name, body, *receipts):
+        if body is not None:
+            check_fields(requests[name], body, name)
+        for receipt in receipts:
+            check_fields(replies[name], receipt, f"{name} response")
+
+    config = {"mode": "intranet", "origin": "https://ant.example.invalid:8443"}
+    exchange("access_config", None, config, {"mode": "local"}, {"mode": "enterprise"})
+    for origin in ("http://ant", "https://", "https://user@ant", "https://ant/path", "https://ant?q",
+                   "https://ant#fragment", "https://ant/", "https://ANT", "https://ant:443"):
+        require(not replies["access_config"].is_valid({**config, "origin": origin}), "Not a canonical HTTPS origin")
+    for mode in ("local", "enterprise", "other"):
+        require(not replies["access_config"].is_valid({**config, "mode": mode}), "Unexpected origin disclosure")
+
+    login = sample("logged_in")
+    credentials = {"owner_id": login["owner_id"], "device_id": login["device_id"], "password": "x" * 12}
+    for name in ("access_register", "access_login"):
+        exchange(name, credentials, login)
+        require(not replies[name].is_valid(sample("login_replay")), "Token-free intranet success on replay")
+        wire = requests[name]
+        for username in ("a_1", "a" * 48):
+            require(wire.is_valid({**credentials, "owner_id": username}), "Valid intranet username rejected")
+        for username in ("aa", "a" * 49, "Alice", "1aa", "a.a", "aaa\n"):
+            require(not wire.is_valid({**credentials, "owner_id": username})
+                    and not replies[name].is_valid({**login, "owner_id": username}), "Invalid intranet username")
+        for password in ("\U00010000" * 3, "字" * 4, "x" * 128, "é" * 64):
+            require(wire.is_valid({**credentials, "password": password}), "Valid UTF-8 byte length rejected")
+        for password in ("x" * 11, "字" * 3, "x" * 129, "é" * 65, None):
+            require(not wire.is_valid({**credentials, "password": password}), "Unchecked password byte length")
+
+    device = sample("issue_session")
+    short, secret = {"user_code": "A0B1C2D3E4F5"}, {"device_code": "ab12" * 16}
+    deadline = {"expires_at": 1800000900}
+    challenge = {**short, **secret, **deadline, "interval_seconds": 2}
+    exchange("access_devices", device, challenge)
+    require(not replies["access_devices"].is_valid({**challenge, "interval_seconds": 1}), "Wrong poll interval")
+    ready = {**login, **sample("issued"), "status": "ready"}
+    exchange("access_poll", secret, ready, {"status": "pending"}, {"status": "waiting_for_group"},
+             {"status": "denied"})
+    require(not replies["access_poll"].is_valid({**ready, "status": "pending"}), "Premature session disclosure")
+    for field, name, invalid in (("device_code", "access_poll", ["a" * 63, "A" * 64, "g" * 64, "a" * 65]),
+                                 ("user_code", "access_review", ["A" * 11, "a" * 12, "G" * 12, "A" * 13])):
+        for code in invalid:
+            require(not requests[name].is_valid({field: code})
+                    and not replies["access_devices"].is_valid({**challenge, field: code}), f"Invalid {field}")
+
+    review = {**device, **short, **deadline, "registered": False, "action": "bind"}
+    decision = {**short, "action": "bind", "approve": True}
+    exchange("access_review", short, review)
+    exchange("access_decide", decision, {"status": "approved"}, {"status": "waiting_for_group"}, {"status": "denied"})
+    decide = requests["access_decide"]
+    for action in ("connect", "bind", "accept", "request", "create"):
+        require(replies["access_review"].is_valid({**review, "action": action})
+                and decide.is_valid({**decision, "action": action, "approve": action != "create"}),
+                f"Missing device action: {action}")
+    require(not replies["access_review"].is_valid({**review, "registered": 1})
+            and not replies["access_review"].is_valid({**review, "action": "unknown"})
+            and not decide.is_valid({**decision, "action": "create"})
+            and not decide.is_valid({**decision, "action": "unknown"})
+            and not decide.is_valid({**decision, "approve": 1}), "Unsafe device approval")
+    require(doc["components"]["schemas"]["DeviceDecision"]["properties"]["ttl_seconds"]["default"] == 3600
+            and all(decide.is_valid({**decision, "ttl_seconds": ttl}) for ttl in (3600, 604800))
+            and not any(decide.is_valid({**decision, "ttl_seconds": ttl}) for ttl in (None, 0, 86400, 604801)),
+            "Unexpected device session duration")
+    active = {**device, "session_id": ready["session_id"], "expires_at": ready["expires_at"]}
+    exchange("my_devices", None, {"devices": [active]})
+    for change in ({"session_id": "not-a-uuid"}, {"expires_at": -1}, {"login_id": login["login_id"]}):
+        require(not replies["my_devices"].is_valid({"devices": [{**active, **change}]}), "Invalid device list")
+    exchange("access_disconnect", {}, {"status": "disconnected"})
+
+    agent = {"agent_id": device["agent_id"]}
+    request = {"request_id": sample("error")["request_id"]}
+    member = {"owner_id": "user-a", "role": "owner", "agents": ["route-a"]}
+    team = {"members": [member], "requests": [{**request, **agent, "owner_id": login["owner_id"]}]}
+    exchange("team", None, team)
+    invalid = {**team["requests"][0], "request_id": "not-a-uuid"}
+    require(not replies["team"].is_valid({**team, "requests": [invalid]}), "Missing team request UUID check")
+    for change in ({"agents": [".."]}, {"role": "admin"}, {"agents": [agent]}):
+        require(not replies["team"].is_valid({**team, "members": [{**member, **change}]}), "Unsafe team member")
+    exchange("team_apply", agent, {**request, "status": "pending"})
+    exchange("team_review", {**request, "approve": True}, {"status": "joined"}, {"status": "denied"})
+    require(not requests["team_review"].is_valid({**request, "approve": "true"}), "Non-boolean team approval")
+    exchange("team_leave", {}, {"status": "left"})
+
+    target = {**agent, "group_id": "new-team"}
+    grant = {**target, **deadline, "grant_id": sample("invited")["invitation_id"]}
+    exchange("issue_group_grant", {**target, "ttl_seconds": 60}, grant)
+    issue = requests["issue_group_grant"]
+    require(issue.is_valid({**target, "ttl_seconds": 86400})
+            and not any(issue.is_valid({**target, "ttl_seconds": ttl}) for ttl in (59, 60.5, 86401)),
+            "Unexpected group grant duration")
+    exchange("my_group_grants", None, {"grants": [grant]})
+    exchange("revoke_group_grant", None, {"status": "revoked"})
+    exchange("redeem_group_grant", {"grant_id": grant["grant_id"], "group_id": target["group_id"]},
+             {**target, "status": "created"})
 
 
 def check_mail(doc):
@@ -690,10 +871,13 @@ def check_contracts():
     require(not send.is_valid({**sample("send"), "from_agent_id": "other"}), "Spoofed sender allowed")
     check_mail(doc)
     check_identity(doc)
+    check_intranet(doc)
     check_resolve(doc)
     check_compat(doc)
-    public, internal = (sum(map(len, api["paths"].values())) for api in (doc, ingest))
-    print(f"OpenAPI: {public} public operations, {internal} isolated imports, {len(SAMPLES)} shared examples OK")
+    collaboration, internal = (sum(map(len, api["paths"].values())) for api in (doc, ingest))
+    print(f"OpenAPI: {collaboration} collaboration operations "
+          f"(intranet fragment: {len(INTRANET_PUBLIC)} public, {len(INTRANET) - len(INTRANET_PUBLIC)} authenticated), "
+          f"{internal} isolated imports, {len(SAMPLES)} shared examples OK")
     return doc, ingest
 
 

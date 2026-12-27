@@ -8,6 +8,8 @@ mod local_memory;
 mod mail;
 mod mcp;
 mod native;
+mod onboard;
+mod online;
 mod runtime;
 mod store;
 mod workflow;
@@ -46,7 +48,7 @@ impl From<Error> for CliError {
     name = "agentant",
     version,
     about = "Non-interactive AgentAnt collaboration client",
-    after_help = "Use login, init, status, resume. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
+    after_help = "Use onboard for browser approval, or login and init. Use status and resume for work. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
 )]
 struct Cli {
     /// Emit JSON (always enabled).
@@ -88,6 +90,8 @@ enum Command {
     Extensions(extensions::Extensions),
     #[command(flatten)]
     Native(native::Native),
+    /// Run the explicitly selected Agent with a private online policy.
+    Online(online::Online),
     /// Service-bound request handling, supervised execution and delegation.
     #[command(subcommand)]
     Runtime(runtime::Runtime),
@@ -213,6 +217,7 @@ async fn run(cli: Cli) -> CliResult<u8> {
         Command::Workflow(command) => return command.run(&ctx.bound(None).await?).await,
         Command::Extensions(command) => return command.run(&ctx.bound(None).await?).await,
         Command::Native(command) => return command.run(&ctx.bound(None).await?).await,
+        Command::Online(command) => return command.run(&ctx).await,
         Command::Runtime(command) => return command.run(&ctx).await,
         Command::Fde(command) => return command.run(&ctx.bound(None).await?).await,
         Command::Bell(command) => return command.run(&ctx).await,

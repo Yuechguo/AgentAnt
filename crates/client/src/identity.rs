@@ -27,7 +27,7 @@ fn secret<'de, D: Deserializer<'de>>(de: D) -> std::result::Result<Option<String
     Ok(Some(value))
 }
 
-fn unix_seconds<'de, D: Deserializer<'de>>(de: D) -> std::result::Result<u64, D::Error> {
+pub(crate) fn unix_seconds<'de, D: Deserializer<'de>>(de: D) -> std::result::Result<u64, D::Error> {
     i64::deserialize(de)?
         .try_into()
         .map_err(|_| de::Error::custom("invalid expiration time"))
@@ -94,6 +94,17 @@ pub struct Session {
     pub session_id: Uuid,
     #[serde(deserialize_with = "unix_seconds")]
     pub expires_at: u64,
+}
+
+/// A delegated creation is performed by an Agent, not by an Owner login.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegatedCreation {
+    pub status: String,
+    #[serde(deserialize_with = "id")]
+    pub group_id: String,
+    #[serde(deserialize_with = "id")]
+    pub agent_id: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -240,6 +251,21 @@ impl Client {
         .await
     }
 
+    /// Disconnect just the browser-approved device represented by this Agent bearer.
+    pub async fn disconnect_device(&self, key: &str) -> Result<()> {
+        #[derive(Deserialize, Serialize)]
+        #[serde(deny_unknown_fields)]
+        struct Receipt {
+            status: String,
+        }
+        let req = self.post(&["access", "disconnect"], key, &json!({}))?;
+        self.write(req, StatusCode::OK, |r: &Receipt| {
+            r.status == "disconnected"
+        })
+        .await?;
+        Ok(())
+    }
+
     pub async fn agents(&self) -> Result<Agents> {
         let req = self.request(Method::GET, &["me", "agents"])?;
         self.json(req, StatusCode::OK).await
@@ -274,6 +300,28 @@ impl Client {
             StatusCode::CREATED,
             |r| matches!(r, OwnerReceipt::Created { group_id } if group_id == group),
         )
+        .await
+    }
+
+    pub async fn create_group_delegated(
+        &self,
+        group: &str,
+        agent: &str,
+        grant: Uuid,
+        key: &str,
+    ) -> Result<DelegatedCreation> {
+        validate_segments(&[group, agent])?;
+        if grant.is_nil() {
+            return Err(Error::InvalidInput("invalid grant identifier"));
+        }
+        let req = self.post(
+            &["me", "group-creations"],
+            key,
+            &json!({"grant_id":grant,"group_id":group}),
+        )?;
+        self.write(req, StatusCode::CREATED, |r: &DelegatedCreation| {
+            r.status == "created" && r.group_id == group && r.agent_id == agent
+        })
         .await
     }
 

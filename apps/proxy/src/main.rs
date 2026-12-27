@@ -57,6 +57,7 @@ async fn main() -> Result<(), &'static str> {
     let login = LoginMode::load()?;
     let database = match &login {
         LoginMode::Lab => Database::connect(&url).await,
+        LoginMode::Intranet(_) => Database::connect_intranet(&url).await,
         LoginMode::Enterprise(issuer) => {
             Database::connect_federated(&url, &issuer.policy.issuer).await
         }
@@ -78,8 +79,13 @@ async fn main() -> Result<(), &'static str> {
         }
         Err(env::VarError::NotPresent) | Ok("0") => {
             database.ready().await.map_err(|_| "Schema not ready")?;
+            database
+                .require_deployment(login.deployment())
+                .await
+                .map_err(|_| "Database deployment and login modes differ")?;
+            let intranet = matches!(login, LoginMode::Intranet(_));
             tokio::spawn(workflow_clock(database.clone(), draining.clone()));
-            login.attach(http::router(database, draining.clone()))
+            login.attach(http::router(database, draining.clone(), intranet))
         }
         _ => return Err("Invalid listener mode"),
     }

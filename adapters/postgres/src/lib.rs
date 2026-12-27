@@ -5,6 +5,7 @@ pub mod contexts;
 pub mod experts;
 pub mod flow;
 mod identity;
+pub use identity::access;
 pub mod ingest;
 pub mod jobs;
 pub mod knowledge;
@@ -59,7 +60,8 @@ impl Database {
                     'public.permitted_deliveries'::regclass, 'public.permitted_events'::regclass,
                     'public.readable_assets'::regclass, 'public.readable_contexts'::regclass,
                     'public.live_registry'::regclass, 'public.workflow_runs'::regclass,
-                    'public.runtime_grants'::regclass, 'public.federated_subjects'::regclass
+                    'public.runtime_grants'::regclass, 'public.federated_subjects'::regclass,
+                    'public.team_join_requests'::regclass, 'public.intranet_devices'::regclass
                FROM event_outbox LIMIT 0",
         )
         .persistent(false)

@@ -1,0 +1,15 @@
+{
+  "workspace_id": "lab",
+  "owner_id": "user-b",
+  "group_id": "pd-routing",
+  "agent_id": "cache-b",
+  "membership_epoch": 1,
+  "max_replies_per_hour": 6,
+  "rules": [
+    {
+      "from_agent_id": "route-a",
+      "request": "Mailbox check?",
+      "answer": "This is a fixed reply confirming mailbox delivery."
+    }
+  ]
+}

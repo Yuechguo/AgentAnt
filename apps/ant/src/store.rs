@@ -1,7 +1,8 @@
-//! Private Linux credential store. Only the canonical service origin contributes
-//! to a filename; workspace, Owner, device, group and Agent are data, never paths.
+//! Private Linux credential store. Only the canonical origin names a credential
+//! file; workspace, Owner, device, group and Agent are data, never paths.
 
 use std::{
+    collections::HashSet,
     env,
     fs::{self, DirBuilder, File, Metadata, OpenOptions},
     io::{self, IsTerminal, Read, Write},
@@ -9,8 +10,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use ant_client::{Client, Error, Grant, Login, Session, SkillPackage};
+use ant_client::{Client, DeviceSession, Enrollment, Error, Grant, Login, Session, SkillPackage};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{CliError, CliResult};
@@ -139,11 +141,54 @@ pub struct Profile {
     pub sessions: Vec<Saved<Session>>,
 }
 
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pending {
+    pub enrollment: Enrollment,
+    pub device_code: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Data {
+pub struct Data {
     origin: String,
-    profiles: Vec<Profile>,
+    pub profiles: Vec<Profile>,
+    // Neither a device code nor its eventual bearer can supply a login.
+    // Old stores (and stores without browser approvals) retain their format.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<Pending>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<Saved<DeviceSession>>,
+}
+
+impl Data {
+    fn validate(&self, origin: &str) -> CliResult<()> {
+        let mut sessions = HashSet::new();
+        let mut requests = HashSet::new();
+        let mut codes = HashSet::new();
+        if self.origin != origin
+            || self.pending.iter().any(|p| {
+                !p.enrollment.valid(origin, &p.device_code)
+                    || !requests.insert(&p.enrollment.user_code)
+                    || !codes.insert(&p.device_code)
+            })
+            || self.devices.iter().any(|d| {
+                !origin.starts_with("https://")
+                    || !sessions.insert(d.metadata.session_id)
+                    || !d.metadata.valid(&d.token)
+                    || codes.contains(&d.token)
+            })
+            || self.profiles.iter().any(|p| {
+                p.sessions.iter().any(|s| {
+                    s.metadata.device_id != p.login.metadata.device_id
+                        || sessions.contains(&s.metadata.session_id)
+                })
+            })
+        {
+            return Err(CliError::Store);
+        }
+        Ok(())
+    }
 }
 
 pub struct Store {
@@ -198,20 +243,28 @@ impl Store {
             return Err(UNSAFE.into());
         }
         check_parents(&self.dir, self.uid)?;
-        let path = self.dir.join(".lock");
-        let lock = match create(&path, self.uid) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                existing(&path, self.uid, true)?.ok_or(UNSAFE)?
-            }
-            result => result?,
-        };
+        let lock = self.lock_file(&self.dir.join(".lock"))?;
         lock.lock()?;
         Ok(lock)
     }
 
-    fn load(&self) -> CliResult<Vec<Profile>> {
+    fn lock_file(&self, path: &Path) -> CliResult<File> {
+        match create(path, self.uid) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                existing(path, self.uid, true)?.ok_or(UNSAFE.into())
+            }
+            result => Ok(result?),
+        }
+    }
+
+    fn load(&self) -> CliResult<Data> {
         let Some(file) = existing(&self.path, self.uid, false)? else {
-            return Ok(Vec::new());
+            return Ok(Data {
+                origin: self.origin.clone(),
+                profiles: Vec::new(),
+                pending: Vec::new(),
+                devices: Vec::new(),
+            });
         };
         let mut bytes = Vec::new();
         file.take(MAX_STORE + 1).read_to_end(&mut bytes)?;
@@ -219,19 +272,11 @@ impl Store {
             return Err(CliError::Store);
         }
         let data: Data = serde_json::from_slice(&bytes).map_err(|_| CliError::Store)?;
-        if data.origin != self.origin
-            || data.profiles.iter().any(|p| {
-                p.sessions
-                    .iter()
-                    .any(|s| s.metadata.device_id != p.login.metadata.device_id)
-            })
-        {
-            return Err(CliError::Store);
-        }
-        Ok(data.profiles)
+        data.validate(&self.origin)?;
+        Ok(data)
     }
 
-    pub fn profiles(&self) -> CliResult<Vec<Profile>> {
+    pub fn read(&self) -> CliResult<Data> {
         let _lock = self.lock()?;
         self.load()
     }
@@ -264,16 +309,13 @@ impl Store {
         Ok(name)
     }
 
-    fn update(&self, change: impl FnOnce(&mut Vec<Profile>) -> CliResult<()>) -> CliResult<()> {
+    fn update(&self, change: impl FnOnce(&mut Data) -> CliResult<()>) -> CliResult<()> {
         let _lock = self.lock()?;
         // Re-read under the lock: another Agent may have received its response first.
-        let mut profiles = self.load()?;
-        change(&mut profiles)?;
-        let bytes = serde_json::to_vec(&Data {
-            origin: self.origin.clone(),
-            profiles,
-        })
-        .map_err(|_| CliError::Store)?;
+        let mut data = self.load()?;
+        change(&mut data)?;
+        data.validate(&self.origin)?;
+        let bytes = serde_json::to_vec(&data).map_err(|_| CliError::Store)?;
         if bytes.len() as u64 > MAX_STORE {
             return Err(CliError::Store);
         }
@@ -291,11 +333,80 @@ impl Store {
         Ok(())
     }
 
+    fn poll_path(&self, pending: &Pending) -> PathBuf {
+        let id = Sha256::digest(format!("{}{}", self.origin, pending.enrollment.user_code));
+        self.dir.join(format!(".poll-{id:x}.lock"))
+    }
+
+    // Redemption is one-shot. A second process receiving 410 must not erase
+    // the first one's pending record before it can persist the grant. Hold
+    // only this request's empty lock file during network I/O, never .lock.
+    pub fn poll_guard(&self, pending: &Pending) -> CliResult<File> {
+        let _lock = self.lock()?;
+        if !self.load()?.pending.contains(pending) {
+            return Err(Error::Authentication.into());
+        }
+        let file = self.lock_file(&self.poll_path(pending))?;
+        file.try_lock().map_err(|_| {
+            Error::InvalidInput("cannot lock this approval; check for another running onboard")
+        })?;
+        Ok(file)
+    }
+
+    pub fn begin(&self, pending: &Pending, now: u64) -> CliResult<()> {
+        self.update(|data| {
+            data.pending.retain(|p| {
+                if p.enrollment.expires_at > now {
+                    return true;
+                }
+                let path = self.poll_path(p);
+                if let Ok(Some(file)) = existing(&path, self.uid, true) {
+                    if file.try_lock().is_err() {
+                        return true;
+                    }
+                    let _ = fs::remove_file(path);
+                }
+                false
+            });
+            data.pending.push(pending.clone());
+            Ok(())
+        })
+    }
+
+    // Consume only the exact record that was polled. Both secret removal and
+    // session insertion commit in the same atomic replacement.
+    pub fn finish(&self, pending: &Pending, grant: Option<&Grant<DeviceSession>>) -> CliResult<()> {
+        self.update(|data| {
+            let index = data
+                .pending
+                .iter()
+                .position(|p| p == pending)
+                .ok_or(CliError::Store)?;
+            data.pending.swap_remove(index);
+            let _ = fs::remove_file(self.poll_path(pending));
+            if let Some(grant) = grant {
+                data.devices.push(Saved {
+                    metadata: grant.metadata.clone(),
+                    token: grant.token().ok_or(CliError::Store)?.to_owned(),
+                });
+            }
+            Ok(())
+        })
+    }
+
+    pub fn disconnect(&self, session: Uuid) -> CliResult<()> {
+        self.update(|data| {
+            data.devices.retain(|d| d.metadata.session_id != session);
+            Ok(())
+        })
+    }
+
     pub fn login(&self, grant: &Grant<Login>) -> CliResult<()> {
         let Some(token) = grant.token() else {
             return Ok(()); // metadata-only replay
         };
-        self.update(|profiles| {
+        self.update(|data| {
+            let profiles = &mut data.profiles;
             if profiles
                 .iter()
                 .any(|p| p.login.metadata.login_id == grant.metadata.login_id)
@@ -314,8 +425,8 @@ impl Store {
     }
 
     pub fn logout(&self, login: Uuid) -> CliResult<()> {
-        self.update(|profiles| {
-            profiles.retain(|p| p.login.metadata.login_id != login);
+        self.update(|data| {
+            data.profiles.retain(|p| p.login.metadata.login_id != login);
             Ok(())
         })
     }
@@ -324,8 +435,9 @@ impl Store {
         let Some(token) = grant.token() else {
             return Ok(());
         };
-        self.update(|profiles| {
-            let account = profiles
+        self.update(|data| {
+            let account = data
+                .profiles
                 .iter_mut()
                 .find(|p| p.login.metadata.login_id == login)
                 .ok_or(CliError::Store)?;
@@ -345,13 +457,18 @@ impl Store {
     }
 
     pub fn revoke(&self, login: &Login, id: Uuid) -> CliResult<()> {
-        self.update(|profiles| {
-            for p in profiles {
+        self.update(|data| {
+            for p in &mut data.profiles {
                 let info = &p.login.metadata;
                 if info.workspace_id == login.workspace_id && info.owner_id == login.owner_id {
                     p.sessions.retain(|s| s.metadata.session_id != id);
                 }
             }
+            data.devices.retain(|d| {
+                d.metadata.session_id != id
+                    || d.metadata.workspace_id != login.workspace_id
+                    || d.metadata.owner_id != login.owner_id
+            });
             Ok(())
         })
     }

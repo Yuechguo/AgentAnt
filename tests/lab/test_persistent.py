@@ -20,7 +20,7 @@ from loopback import request, wait_for
 from sandbox import BIN, ROOT, Lab, clean_env, stop_process
 
 
-class Persistent(unittest.TestCase):
+class PersistentCluster:
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp", prefix="aa-pg-")))
         self.env = {**clean_env(self.root), "PGHOST": str(self.root), "AGENTANT_PG_SOCKET": str(self.root)}
@@ -67,24 +67,31 @@ class Persistent(unittest.TestCase):
     def ticket(self, kind, agent, **kwargs):
         return self.program("sh", "deploy/compose/agentant-local", kind, agent, **kwargs)
 
-    def services(self, stack, *, sso=None):
+    def db_url(self, role="ant_proxy"):
+        return f"postgresql://{role}@localhost/agentant?host={quote(str(self.root), safe='')}&sslmode=disable"
+
+    def services(self, stack, *, sso=None, intranet=False):
         lab = Lab(self.root, stack)
-
-        def url(role):
-            return f"postgresql://{role}@localhost/agentant?host={quote(str(self.root), safe='')}&sslmode=disable"
-
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            public = sock.getsockname()[1]
         options = {"AGENTANT_SSO_CONFIG": str(sso)} if sso else {}
-        _, port = lab.proxy(AGENTANT_DATABASE_URL=url("ant_proxy"), **options)
-        lab.process("ant-worker", "ant_worker", AGENTANT_DATABASE_URL=url("ant_worker"))
+        if intranet:
+            options["AGENTANT_INTRANET_ORIGIN"] = f"https://localhost:{public}"
+        _, port = lab.proxy(AGENTANT_DATABASE_URL=self.db_url(), **options)
+        lab.process("ant-worker", "ant_worker", AGENTANT_DATABASE_URL=self.db_url("ant_worker"))
         if not shutil.which("nginx"):
             return port
         # Use the shipped configuration, binding only ephemeral loopback
         # ports and placing all nginx temp files in this test's directory.
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            public = sock.getsockname()[1]
         folder = ROOT / "deploy/compose"
-        if sso:
+        if intranet:
+            vhost = (folder.parent / "agentant-intranet.nginx.conf").read_text()
+            vhost = vhost.replace("listen 8443", f"listen 127.0.0.1:{public}").replace(
+                "agentant.example.internal:443", f"localhost:{public}").replace(
+                "agentant.example.internal", "localhost").replace("192.0.2.0/24", "127.0.0.1/32").replace(
+                "/etc/agentant/tls", str(self.root))
+        elif sso:
             vhost = (folder.parent / "agentant-tls.nginx.conf").read_text()
             vhost = vhost.replace("192.0.2.10:443", f"127.0.0.1:{public}").replace(
                 "agentant.example.internal", "localhost").replace("/etc/agentant/tls", str(self.root))
@@ -102,6 +109,8 @@ class Persistent(unittest.TestCase):
         self.assertIsNone(nginx.poll())
         return public
 
+
+class Persistent(PersistentCluster, unittest.TestCase):
     def test_repeat_upgrade_preserves_mail_and_does_not_reenable_bindings(self):
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(self.migrate, ("local", "local")))

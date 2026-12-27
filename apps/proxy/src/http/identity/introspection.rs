@@ -74,8 +74,10 @@ pub(super) async fn verify(mode: &LoginMode, db: &Database, token: &str) -> Resu
     if token.starts_with("aart_") {
         return Err(Error::Unauthenticated);
     }
-    let LoginMode::Enterprise(issuer) = mode else {
-        return SessionKey::from_bearer(token).map(Credential::Local);
+    let issuer = match mode {
+        LoginMode::Lab => return SessionKey::from_bearer(token).map(Credential::Local),
+        LoginMode::Intranet(_) => return Err(Error::Unauthenticated),
+        LoginMode::Enterprise(issuer) => issuer,
     };
     let unpadded = token.trim_end_matches('=');
     if !(32..=4096).contains(&token.len())

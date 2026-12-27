@@ -23,13 +23,25 @@ use url::{Url, form_urlencoded};
 pub enum LoginMode {
     Lab,
     Enterprise(Arc<Issuer>),
+    Intranet(Arc<str>),
 }
 
 impl LoginMode {
     pub fn load() -> Result<Self, &'static str> {
-        let Some(path) = env::var_os("AGENTANT_SSO_CONFIG") else {
-            return Ok(Self::Lab);
+        let config = env::var_os("AGENTANT_SSO_CONFIG");
+        let intranet = env::var_os("AGENTANT_INTRANET_ORIGIN");
+        let mode = match (&config, &intranet) {
+            (None, None) => "local",
+            (Some(_), None) => "enterprise",
+            (None, Some(_)) => "intranet",
+            _ => return Err("Intranet and enterprise identity realms are mutually exclusive"),
         };
+        if env::var_os("AGENTANT_DEPLOYMENT").is_some_and(|value| value != mode) {
+            return Err("Deployment mode does not match the configured identity realm");
+        }
+        if mode == "local" {
+            return Ok(Self::Lab);
+        }
         if !matches!(
             env::var("AGENTANT_INGEST_ONLY").as_deref(),
             Err(env::VarError::NotPresent) | Ok("0")
@@ -41,8 +53,15 @@ impl LoginMode {
         .iter()
         .any(|key| env::var_os(key).is_some())
         {
-            return Err("SSO is incompatible with ingest and lab providers");
+            return Err("Remote login is incompatible with ingest and lab providers");
         }
+        if let Some(setting) = intranet {
+            let origin = setting.to_str().and_then(canonical_origin).ok_or(
+                "Expected a canonical HTTPS AGENTANT_INTRANET_ORIGIN without a trailing slash",
+            )?;
+            return Ok(Self::Intranet(origin.into()));
+        }
+        let path = config.ok_or("Missing enterprise identity configuration")?;
         let issuer = read_file(Path::new(&path), true)
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .and_then(Issuer::new)
@@ -50,20 +69,55 @@ impl LoginMode {
         Ok(Self::Enterprise(Arc::new(issuer)))
     }
 
+    pub fn deployment(&self) -> &'static str {
+        match self {
+            Self::Lab => "local",
+            Self::Enterprise(_) => "enterprise",
+            Self::Intranet(_) => "intranet",
+        }
+    }
+
     pub fn attach(self, router: Router) -> Router {
-        // A misdirected TLS ingress must not expose a lab backend. This marker
-        // can only deny a request; no forwarded header authenticates a caller.
-        let router = if matches!(self, Self::Lab) {
-            router.layer(middleware::from_fn(reject_ingress))
-        } else {
-            router
-        };
-        router.layer(Extension(self))
+        router
+            .layer(middleware::from_fn(check_ingress))
+            .layer(Extension(self))
     }
 }
 
-async fn reject_ingress(request: Request, next: Next) -> Response {
-    if request.headers().contains_key("x-agentant-ingress") {
+fn canonical_origin(raw: &str) -> Option<&str> {
+    (https(raw)?.origin().ascii_serialization() == raw).then_some(raw)
+}
+
+// The marker is a guard against misrouting, never proof of identity. Only
+// the trusted gateway shares the intranet proxy's loopback namespace.
+async fn check_ingress(
+    Extension(mode): Extension<LoginMode>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let headers = request.headers();
+    let marker = "x-agentant-ingress";
+    let allowed = match mode {
+        LoginMode::Lab => !headers.contains_key(marker),
+        LoginMode::Enterprise(_) => !headers.get_all(marker).iter().any(|v| v == "intranet"),
+        LoginMode::Intranet(origin) => {
+            let probe = matches!(request.uri().path(), "/readyz" | "/healthz")
+                && !headers.contains_key(marker);
+            let gateway = headers
+                .get_all(marker)
+                .iter()
+                .map(|v| v.as_bytes())
+                .eq([b"intranet".as_slice()]);
+            let same_origin = !headers.contains_key(header::ORIGIN)
+                || headers
+                    .get_all(header::ORIGIN)
+                    .iter()
+                    .map(|v| v.as_bytes())
+                    .eq([origin.as_bytes()]);
+            probe || (gateway && same_origin)
+        }
+    };
+    if !allowed {
         return StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
@@ -195,4 +249,27 @@ fn read_file(path: &Path, secret: bool) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(MAX + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= MAX).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonical_origin;
+
+    #[test]
+    fn intranet_requires_one_exact_https_origin() {
+        for valid in ["https://team.internal", "https://localhost:8443"] {
+            assert_eq!(canonical_origin(valid), Some(valid));
+        }
+        for invalid in [
+            "http://office",
+            "https://name@team",
+            "https://team:443",
+            "https://team/a/..",
+            "https://team/",
+            "https://team?key=value",
+            "https://TEAM",
+        ] {
+            assert!(canonical_origin(invalid).is_none());
+        }
+    }
 }

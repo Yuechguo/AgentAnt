@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+/// <reference types="vitest/jsdom" />
 import { fireEvent, screen } from '@testing-library/dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import html from '../install/index.html?raw'
 import { setupInstallation } from '../src/install'
 
 const release = { os: 'linux', arch: 'x86_64', version: '0.1.0', sha256: 'b'.repeat(64) }
+const initialURL = location.href
 
 async function openPage(address: string, body = release) {
   const page = new DOMParser().parseFromString(html, 'text/html').querySelector('main')!
@@ -17,6 +19,7 @@ async function openPage(address: string, body = release) {
 
 afterEach(() => {
   document.body.replaceChildren()
+  jsdom.reconfigure({ url: initialURL })
   vi.unstubAllGlobals()
 })
 
@@ -62,3 +65,60 @@ it('does not issue a prompt when a client is missing or its metadata is invalid'
   expect(screen.getByText('复制给 Agent')).toHaveProperty('disabled', true)
   expect(screen.getByText('复制页面链接')).toHaveProperty('disabled', true)
 })
+
+const origin = 'https://team.example:8443'
+
+async function intranetPage(config: unknown) {
+  jsdom.reconfigure({ url: `${origin}/console/install/?ignored=private#fragment` })
+  const page = new DOMParser().parseFromString(html, 'text/html').querySelector('main')!
+  document.body.replaceChildren(page)
+  const fetch = vi.fn(async (path: string) => Response.json(path.endsWith('release.json') ? release : config))
+  const copy = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
+  vi.stubGlobal('fetch', fetch)
+  await setupInstallation(page, new URL(location.href))
+  expect(fetch).toHaveBeenCalledWith('/ant/v1/access/config', expect.objectContaining({
+    credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'same-origin', referrerPolicy: 'no-referrer',
+  }))
+  expect(fetch).toHaveBeenCalledTimes(2)
+  return copy
+}
+
+it('offers onboarding only after opt-in and copies only safe single-word arguments, never personalized URLs', async () => {
+  const copy = await intranetPage({ mode: 'intranet', origin })
+  const prompt = screen.getByText('复制给 Agent')
+  fireEvent.click(prompt)
+  expect(copy.mock.calls[0]![0]).not.toContain('onboard')
+  const choose = screen.getByRole('checkbox')
+  fireEvent.click(choose)
+  const agent = screen.getByLabelText('Agent ID')
+  for (const value of [';', 'bad value', '-arg', 'a$(pwd)', '..']) {
+    fireEvent.input(agent, { target: { value } })
+    expect(prompt).toHaveProperty('disabled', true)
+    expect(document.querySelector('#prompt')?.textContent).not.toContain('onboard')
+  }
+  fireEvent.input(agent, { target: { value: 'lee-dev' } })
+  fireEvent.click(prompt)
+  const instructions = copy.mock.calls[1]![0]
+  expect(instructions).toContain(`AGENTANT_TRUSTED_ORIGIN=${origin} ~/.local/bin/agentant onboard --agent lee-dev --group mlse-team --device desk`)
+  expect(instructions).toContain(`${origin}/console/`)
+  expect(instructions).toContain('user_code')
+  expect(instructions).not.toMatch(/private|fragment|password|Bearer/)
+  fireEvent.input(screen.getByLabelText('组名'), { target: { value: 'ops' } })
+  fireEvent.input(screen.getByLabelText('设备名'), { target: { value: 'laptop' } })
+  fireEvent.click(prompt)
+  expect(copy.mock.calls[2]![0]).toContain('--group ops --device laptop')
+  fireEvent.click(screen.getByText('复制页面链接'))
+  expect(copy.mock.calls[3]![0]).toBe(`${origin}/console/install/`)
+  fireEvent.click(choose)
+  expect(document.querySelector('#prompt')?.textContent).not.toContain('onboard')
+})
+
+it.each([{ mode: 'intranet', origin: 'https://team.example' }, { mode: 'enterprise', origin }])(
+  'keeps installation-only for $mode without a matching intranet origin', async config => {
+    const copy = await intranetPage(config)
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    fireEvent.click(screen.getByText('复制给 Agent'))
+    expect(copy.mock.calls[0]![0]).not.toContain('onboard')
+  },
+)
