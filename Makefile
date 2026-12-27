@@ -1,4 +1,5 @@
 # Isolated lab: no target accepts a production URL, calls a real model or mutates a shared database.
+# Only the explicit test-compose target starts containers, under a fresh project name.
 .DEFAULT_GOAL := check
 # A single cargo invocation parallelizes internally. Never race two of them
 # against the same target directory on shared filesystems.
@@ -41,7 +42,8 @@ endif
         test-compat-binaries test-notification-latency test-mixed-load test-restore \
         test-application-failover test-agent-clients test-rollout test-model-compare \
         test-extensions test-drivers local-drill sandbox-knowledge sandbox-support sandbox-model \
-        check-docs package-lab test-package-lab test-install test-workflows test-fde-weekly
+        check-docs package-lab test-package-lab test-install test-workflows test-fde-weekly \
+        check-compose test-compose
 
 check: lint contracts check-docs test-rust console-test test-fixtures test-drivers test-rollout test-integration release
 
@@ -63,6 +65,12 @@ package-lab: release console-build
 
 test-package-lab: release console-build
 	$(PYTHON) tests/lab/package_smoke.py
+
+check-compose:
+	$(PYTHON) tests/lab/compose_smoke.py
+
+test-compose:
+	$(PYTHON) tests/lab/compose_smoke.py --run
 
 console-deps:
 	$(CONSOLE) install --frozen-lockfile $(PNPM_STORE)

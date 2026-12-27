@@ -34,9 +34,9 @@ def fixture_sql():
     # Freeze the role definitions together with the migration version for
     # this runner even when a different local build is being prepared.
     return "\n".join(p.read_text(encoding="utf-8") for p in (
-        Path(__file__).with_name("seed.sql"),
+        *sorted((ROOT / "db/grants").glob("*.sql")),
         Path(__file__).with_name("jobs.sql"),
-        *sorted(Path(__file__).with_name("grants").glob("*.sql")),
+        Path(__file__).with_name("seed.sql"),
     ))
 
 

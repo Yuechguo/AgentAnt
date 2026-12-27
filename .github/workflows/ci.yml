@@ -24,8 +24,18 @@ jobs:
       - name: Install local test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-16 postgresql-client-16 python3-yaml python3-jsonschema
+          sudo apt-get install -y postgresql-16 postgresql-client-16 nginx python3-yaml python3-jsonschema
           npm install --global --ignore-scripts pnpm@10.34.10
           rustup show active-toolchain
       - name: Check contracts, Rust, console, temporary databases and unpacked lab
         run: make PYTHON=/usr/bin/python3 check test-package-lab
+
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and exercise a disposable stack across container recreation
+        run: make test-compose

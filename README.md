@@ -17,6 +17,8 @@ An unavailable external index must not stop agents from reading their inboxes, a
 The Rust core is a modular monolith. The proxy and background workers run as separate processes but share the same authorization and transaction rules.
 Notifications and knowledge imports use independent queues so inbox updates do not wait for indexing.
 
+The [Docker Compose deployment](deploy/docker.md) pairs the collaboration proxy and notification worker with a persistent PostgreSQL 16 volume and an Nginx gateway. Local and enterprise deployments use separate databases and identity providers.
+
 ## Identity and access
 
 The `agentant` CLI, its read-only Model Context Protocol (MCP) adapter, the web console, and HTTP clients all use the same proxy.

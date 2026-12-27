@@ -29,7 +29,7 @@ VALUES ('lab','pd-routing','route-a',1,'mail',1,1,1);
 ## 扩容与告警
 
 - 单 Proxy 的 8 个 SQLx 连接已包含 1 个监听、至多 3 个 SSE 短读。知识请求至多占 1 个；邮箱、授权和撤销共享余量，准入及释放复用原池。执行位不是额外的数据库连接，也不是每组独占连接。通知和导入各有独立的 8 槽池。
-- 样例起步：2 个 Proxy、1 个导入、1 个通知、1 个单连接作业执行器，合计 `2×8+8+8+1=33`。仅扩至 4 个 Proxy 时为 49；全部角色达到峰值时 `4×8+2×8+2×8+8=72`，组和 Agent 的额度不乘副本数。滚动替换要把新旧实例都算进去。[实验授权脚本](../../tests/lab/grants/limits.sql)设置跨进程角色连接上限并检查 `72+8 < max_connections − superuser_reserved_connections − reserved_connections`，另留 8 个恢复连接。若还有其他业务池，应先扣除再核算。
+- 样例起步：2 个 Proxy、1 个导入、1 个通知、1 个单连接作业执行器，合计 `2×8+8+8+1=33`。仅扩至 4 个 Proxy 时为 49；全部角色达到峰值时 `4×8+2×8+2×8+8=72`，组和 Agent 的额度不乘副本数。滚动替换要把新旧实例都算进去。[实验授权脚本](../../db/grants/0014_limits.sql)设置跨进程角色连接上限并检查 `72+8 < max_connections − superuser_reserved_connections − reserved_connections`，另留 8 个恢复连接。若还有其他业务池，应先扣除再核算。
 - stderr 的 `ant_limit` 按进程、流量类最多每 5 秒告警一次。`reason` 区分组/Agent 速率或并发、队列满或等待超时、数据库错误等。`attempts`、`rejected` 是进程内累计准入尝试和拒绝数，`max_queue_ms`、`max_pool_ms` 是上次输出以来的峰值，后者只测准入取连接。安静 5 秒后下一次成功请求输出 `recovered`；同进程可用 `elapsed_ms` 差值看恢复耗时。不记录路径、身份、正文、凭证或幂等键。
 - 运维可另跑样例中的 `oldest_unhinted_sql`，最老未提示事件超过 60 秒时核查通知 Worker、池等待与持久积压；这不是丢信判定。先收紧非关键流量，保留核对与撤销，勿删除未提示事件。样例未接外部告警平台。
 

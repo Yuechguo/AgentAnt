@@ -22,7 +22,7 @@ class Package(unittest.TestCase):
         for name in ("deploy/run_lab.py", "deploy/lab.md", *FIXTURES):
             self.add(name)
         for name in GRANTS:
-            self.add(f"tests/lab/grants/{name}.sql")
+            self.add(f"db/grants/{name}.sql")
         for name in BINARIES:
             self.add(f"target/release/{name}", "\x7fELF-example").chmod(0o700)
         for name in SKILLS:
@@ -54,8 +54,9 @@ class Package(unittest.TestCase):
             manifest = json.load(archive.extractfile("agentant-lab/lab-manifest.json"))
             self.assertTrue(manifest["synthetic_only"])
             self.assertEqual(manifest["migration"], "0020_federation")
-            for name in ("notifications", "registry", "workflows", "federation"):
-                self.assertIn(f"tests/lab/grants/{name}.sql", manifest["files"])
+            for name in ("0001_access", "0017_notifications", "0018_registry",
+                         "0019_workflows", "0020_federation"):
+                self.assertIn(f"db/grants/{name}.sql", manifest["files"])
             for name in ("service", "runtime", "weekly"):
                 self.assertIn(f"examples/fde/{name}.json", manifest["files"])
             self.assertTrue(manifest["files"]["bin/agentant"]["executable"])
@@ -77,7 +78,7 @@ class Package(unittest.TestCase):
             publish(self.root, self.release)
 
     def test_links_and_unreviewed_grants_stop_packaging(self):
-        file = self.add("tests/lab/grants/extra.sql")
+        file = self.add("db/grants/extra.sql")
         with self.assertRaisesRegex(ValueError, "grant inventory"):
             package(self.root, self.release)
         file.unlink()

@@ -1,0 +1,39 @@
+# Opt-in only. Always supply after docker-compose.yml; see deploy/docker.md.
+# A different project gives this deployment its own database and socket.
+name: agentant-enterprise
+
+services:
+  migrate:
+    environment:
+      AGENTANT_DEPLOYMENT: enterprise
+  proxy:
+    environment:
+      AGENTANT_SSO_CONFIG: /etc/agentant/idp/sso.json
+    volumes:
+      - type: bind
+        source: ${AGENTANT_TEAM_DIR:?Set absolute path to the private deployment directory}/idp
+        target: /etc/agentant/idp
+        read_only: true
+        bind:
+          create_host_path: false
+    ports: !override
+      - target: 8443
+        published: "443"
+        host_ip: ${AGENTANT_HTTPS_IP:?Specify the approved host IPv4 address}
+  gateway:
+    volumes:
+      - type: bind
+        source: ${AGENTANT_TEAM_DIR}/gateway.conf
+        target: /etc/nginx/agentant.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${AGENTANT_TEAM_DIR}/tls
+        target: /etc/agentant/tls
+        read_only: true
+        bind:
+          create_host_path: false
+    # This listener intentionally does not expose /readyz to other machines.
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -tq -e stderr && wget -q -T 3 -O /dev/null http://127.0.0.1:8787/readyz"]

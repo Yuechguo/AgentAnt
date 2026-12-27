@@ -4,9 +4,11 @@
 
 ## 1. 部署前的信任边界
 
+容器部署按 [Compose 企业入口](../../deploy/docker.md#enterprise)准备独立项目、卷、证书与身份目录。以下身份映射、登录和撤权要求同样适用于容器。
+
 客户端只连接被指定的 HTTPS 源。边缘网关在同一主机将允许的协作请求转发到 `127.0.0.1:8787`，Proxy 用受保护的 Unix socket 连 PostgreSQL 16。该构建不支持通过明文 TCP 连接远端数据库。Proxy 只在登录时经 HTTPS 调用固定的令牌检查地址。终端和[运行端](./runtime.md)主动发起连接，无需暴露入站端口。
 
-1. 单独准备数据库和运行角色，不要对外开放 `make sandbox`、导入站点、模型实验端或管理员账号。先完成迁移至 [0020](../../db/migrations/0020_federation.up.sql)。`ant_proxy` 必须是非表主、非超级用户、无 `BYPASSRLS`，并按[角色说明](../ready/identity.md)和[映射列授权](../../tests/lab/grants/federation.sql)赋予最少读、写和加锁权限。不要导入实验人员或令牌。企业入口与合成环境需物理分库；行级策略不是共享不可信数据库连接的许可。
+1. 单独准备数据库和运行角色，不要对外开放 `make sandbox`、导入站点、模型实验端或管理员账号。先完成迁移至 [0020](../../db/migrations/0020_federation.up.sql)。`ant_proxy` 必须是非表主、非超级用户、无 `BYPASSRLS`，并按[角色说明](../ready/identity.md)和[映射列授权](../../db/grants/0020_federation.sql)赋予最少读、写和加锁权限。不要导入实验人员或令牌。企业入口与合成环境需物理分库；行级策略不是共享不可信数据库连接的许可。
 2. 管理员在已有 `people` 人员上预配 `federated_subjects`。每个活动的 `(issuer, subject_hash)` 仅关联一个 `(workspace_id, owner_id)`，反向也唯一。`subject_hash` 为 IdP 稳定 `sub` 原始 UTF-8 的 SHA-256 **32 字节**，不是邮箱、显示名或十六进制文本。通过受保护的参数化管理通道写入；不能从转发头或登录正文自助开户。映射不授予组员资格。
 3. 由密钥管理系统向运行账号提供绝对路径的 JSON 配置文件，权限 `0400` 或 `0600`、单链接，目录和文件均由运行账号或 root 管理，不走符号链接。下例为占位值，不可直接部署。`issuer` 与 `introspection_endpoint` 必须是同源、规范的 HTTPS 地址，不含查询、片段或用户信息。`client_id` 指取得访问令牌的客户端；`introspection_client_id` 和密钥只属于服务端。
 

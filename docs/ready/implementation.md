@@ -14,6 +14,12 @@
 - [Cargo 工作区](../../Cargo.toml)共 12 个包，[迁移](../../db/migrations)为 `0001_collaboration` 至 `0020_federation`。协作和导入用同一 `ant-proxy` 构建、不同进程、端口和数据库角色。`ant-worker` 只发通知提示，不代收、审批或执行任务。
 - [协议检查器](../../tests/contracts/check.py)将基础协作协议与[分模块契约](../../contracts/parts)组合。现有 131 个公共操作（含健康和就绪检查）、11 个独立导入操作、1 个默认关闭的模型操作、40 份共享样例。143 个方法和路径与设计清单双向一致。客户端先检查能力，能力不足时明确停止，不删除引用、不切回共享目录。导出单文件和版本规则见[兼容说明](../decisions/compat.md)。
 
+### 持久化部署
+
+[Docker Compose](../../deploy/docker.md) 将一次性正向迁移、PostgreSQL 16、协作 Proxy、通知 Worker 和 Nginx 分开运行。默认只发布本机回环入口；企业配置使用独立的卷、HTTPS 与签发方。两个模式均不执行沙箱的反向迁移或导入实验任务。
+
+`make check-compose` 已解析两套配置。[持久化联测](../../tests/lab/test_persistent.py)在临时 PG16 和本机 Nginx 上通过 5 项：重启补收与去重、CLI 收发及异库恢复、企业 HTTPS 与模拟 IdP、模式和授权校验、失败回滚。原生测试用当前系统用户的 `peer` 映射，不能验证跨容器 UID。完整构建、容器身份与卷重建由 [make test-compose](../../tests/lab/compose_smoke.py) 验收；本轮镜像拉取遇到 Docker Hub `429`，该项未完成。真实企业身份和跨机访问仍需单独验收。
+
 ### 原生协作交付
 
 - `make test-workflows`：在同一普通组中，用[服务目录](../decisions/registry.md)发布能力，分别申请发现范围内的读取或调用权；通过[原生工作流](../decisions/workflows.md)分发和汇聚。读信、接单、返回结果与批准是不同操作。[运行端](../decisions/runtime.md)默认不开启，服务委托不同于人员登录。

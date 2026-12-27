@@ -22,8 +22,11 @@ FIXTURES = (
     "tests/fixtures/svc-results/full/summary.json", "tests/fixtures/svc-results/steady/summary.json",
     "examples/fde/service.json", "examples/fde/runtime.json", "examples/fde/weekly.json",
 )
-GRANTS = ("contexts", "experts", "federation", "flow", "knowledge", "library", "limits", "models",
-          "notifications", "receipts", "references", "registry", "tasks", "workflows")
+GRANTS = (
+    "0001_access", "0005_flow", "0006_knowledge", "0007_tasks", "0008_receipts",
+    "0009_contexts", "0010_experts", "0011_library", "0012_models", "0013_references",
+    "0014_limits", "0017_notifications", "0018_registry", "0019_workflows", "0020_federation",
+)
 
 
 def members(root, release, arch, version):
@@ -36,7 +39,7 @@ def members(root, release, arch, version):
         yield f"bin/{name}", binary
     for name in FIXTURES:
         yield name, read(root / name)
-    folder = root / "tests/lab/grants"
+    folder = root / "db/grants"
     if {p.stem for p in folder.glob("*.sql")} != set(GRANTS):
         raise ValueError("Review the SQL grant inventory before bundling")
     for grant in GRANTS:

@@ -1,0 +1,35 @@
+# Only build inputs. Never send the development toolchains, local identities,
+# repository history, lab bundles, private config or previously built clients.
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!adapters/
+!crates/
+!apps/ant/
+!apps/collector/
+!apps/proxy/
+!apps/worker/
+!apps/console/package.json
+!apps/console/pnpm-lock.yaml
+!apps/console/index.html
+!apps/console/install/index.html
+!apps/console/tsconfig.json
+!apps/console/vite.config.ts
+!apps/console/src/
+!db/migrations/
+!db/grants/
+!deploy/compose/local.sql
+!deploy/compose/agentant-local
+!ops/package_client.py
+!skills/agentant/SKILL.md
+!skills/agentant-install/SKILL.md
+!skills/agentant-collaboration/SKILL.md
+**/tests/
+**/.env*
+**/.git/
+**/target/
+**/node_modules/
+**/dist/
+**/*.pem
+**/*.key

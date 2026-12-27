@@ -1,0 +1,33 @@
+#!/bin/sh
+# Operator-only, invoked via `docker compose exec` (not at container startup).
+set -eu
+case "$#:${1:-}:${2:-}" in
+    2:session:fde|2:session:teams-agent|2:proof:fde|2:proof:teams-agent) ;;
+    *) echo 'usage: agentant-local session|proof fde|teams-agent' >&2; exit 2 ;;
+esac
+socket=${AGENTANT_PG_SOCKET:-/var/run/postgresql}
+case "$socket" in /*) ;; *) exit 2 ;; esac
+
+# Generate inside PostgreSQL, store only the digest and return the raw value
+# only to this exec session. \gset fails on missing/disabled or non-local bindings.
+exec psql -XqAtw -v ON_ERROR_STOP=1 -h "$socket" -p 5432 -U postgres -d agentant \
+    -v kind="$1" -v agent="$2" <<'SQL'
+WITH ticket AS MATERIALIZED (
+    SELECT b.*, gen_random_uuid()::text || gen_random_uuid()::text AS secret,
+           now() + interval '1 hour' AS expiry
+      FROM current_bindings b
+     WHERE b.workspace_id='local' AND b.group_id='fde-demo'
+       AND b.agent_id=:'agent' AND b.owner_id='owner-' || b.agent_id
+       AND EXISTS (SELECT FROM agentant_deployment WHERE mode='local')
+), proof AS (
+    INSERT INTO login_proofs (token_hash,workspace_id,owner_id,expires_at)
+    SELECT sha256(convert_to(secret,'UTF8')),workspace_id,owner_id,expiry
+      FROM ticket WHERE :'kind'='proof'
+), session AS (
+    INSERT INTO sessions (token_hash,workspace_id,group_id,agent_id,membership_epoch,expires_at)
+    SELECT sha256(convert_to(secret,'UTF8')),workspace_id,group_id,agent_id,membership_epoch,expiry
+      FROM ticket WHERE :'kind'='session'
+)
+SELECT secret FROM ticket \gset
+\echo :secret
+SQL

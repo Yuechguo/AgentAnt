@@ -4,7 +4,7 @@
 
 ## 通知只触发补读
 
-- 先部署 [0017](../../db/migrations/0017_notifications.up.sql) 和[列级授权](../../tests/lab/grants/notifications.sql)。`pending_wakeups` 只投影待提示的 `event_id` 和路由标签。按工作区、组、Agent、成员周期关联原绑定，即使已停用也不把旧事件转给新周期。标签为 `SHA-256("ant-wakeup-v1:" || 原绑定随机 UUID 的 16 字节)`。Worker 不读成员表、收件人、会话、线程或正文。
+- 先部署 [0017](../../db/migrations/0017_notifications.up.sql) 和[列级授权](../../db/grants/0017_notifications.sql)。`pending_wakeups` 只投影待提示的 `event_id` 和路由标签。按工作区、组、Agent、成员周期关联原绑定，即使已停用也不把旧事件转给新周期。标签为 `SHA-256("ant-wakeup-v1:" || 原绑定随机 UUID 的 16 字节)`。Worker 不读成员表、收件人、会话、线程或正文。
 - [Worker](../../adapters/postgres/src/signals.rs) 每批锁定至多 128 个事件，核对实际标记行数，将去重排序后的 32 字节标签拼接、Base64 编码，加 `v1:` 前缀，向 `ant_wakeup` 发一次提示（最多 5,467 字节）。`hinted_at` 和 `pg_notify` 同事务提交或回滚，不代表送达。**NOTIFY 不保密，也不证明身份**：旁观者能关联同一标签和时间，不能凭标签读信。载荷不含原 UUID、游标或业务字段；不识别的非空载荷整批忽略。
 - 每个 [Proxy](../../apps/proxy/src/http/sse.rs) 只有一个 `LISTEN`。先鉴权并按绑定注册本机订阅，再查首屏；同一绑定的窗口合并唤醒，各自按 `Last-Event-ID` 从持久事件重新验权、按位置补到空页。旧 Worker 的空通知、撤权提示和监听重连触发全量复核；旧 Proxy 收到新提示仍按广播处理。空闲流每 2 秒兜底补读。失权停流，过期或不可见游标按 `410` / `resync_required` 重建当前授权快照。
 

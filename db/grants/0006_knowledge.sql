@@ -1,4 +1,3 @@
-CREATE ROLE ant_ingest LOGIN;
 GRANT EXECUTE ON FUNCTION source_member(uuid,text,bigint) TO ant_proxy,ant_ingest;
 GRANT SELECT ON tracked_revisions TO ant_ingest;
 GRANT EXECUTE ON FUNCTION propose_revision(uuid,uuid,text,text,text,jsonb) TO ant_ingest;
@@ -37,7 +36,7 @@ BEGIN
     END LOOP;
 END $$;
 -- Separate catalog administration from both application processes. Locking
--- is allowed; only the fixture issuer may change simulated upstream rights.
+-- is allowed; only the catalog administrator may change upstream rights.
 ALTER TABLE source_catalog ENABLE ROW LEVEL SECURITY;
 GRANT UPDATE (online) ON source_catalog TO ant_ingest,ant_proxy;
 CREATE POLICY catalog_lock ON source_catalog TO ant_ingest,ant_proxy USING (true) WITH CHECK (false);
@@ -45,7 +44,3 @@ CREATE POLICY catalog_lock ON source_catalog TO ant_ingest,ant_proxy USING (true
 ALTER TABLE site_keys ENABLE ROW LEVEL SECURITY;
 GRANT UPDATE (revoked_at) ON site_keys TO ant_ingest;
 CREATE POLICY key_lock ON site_keys TO ant_ingest USING (true) WITH CHECK (false);
-
-INSERT INTO source_catalog (workspace_id,group_id,source_id,owner_id,mode,granted_agents)
-VALUES ('lab','pd-routing','git-methods','user-a','snapshot',ARRAY['route-a','cache-b','review-c']),
-       ('lab','pd-routing','svc-results','user-b','summary',ARRAY['route-a','cache-b']);

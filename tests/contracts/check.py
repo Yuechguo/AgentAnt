@@ -757,6 +757,7 @@ def check_baseline(contracts=None):
 
     # A reproducible input identifier without recording messages or environment variables.
     inputs = [ROOT / "docs/ready/sources.yaml", *(ROOT / "tests/lab").rglob("*.sql"), *folder.glob("*.sql"),
+              *(ROOT / "db/grants").glob("*.sql"), ROOT / "deploy/compose/local.sql",
               *(ROOT / "tests/fixtures").rglob("*"), *(ROOT / "tests/contracts").glob("*.json"), *CONTRACTS.rglob("*")]
     digest = sha256()
     for path in sorted(p for p in inputs if p.is_file()):

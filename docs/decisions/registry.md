@@ -49,4 +49,4 @@
 
 写入沿用 `Flow` 的回执和审计；回执不含描述、字段定义、凭证或资产内容。结果不明时用原键和原输入重试，或按[协议片段](../../contracts/parts/registry.yaml)的 `operationId` 与组内相对目标（例如 `publish_registry`、`registry`）查询 `/ant/v1/operations/resolve`，只能确认是否提交。回执不是当前授权，撤权或下架后旧回执不能重新激活服务。下架不等同于物理擦除，也无法收回已复制的信息。
 
-[迁移 0018](../../db/migrations/0018_registry.up.sql) 和[实验授权](../../tests/lab/grants/registry.sql)只给 Proxy 所需权限，通知 Worker 无目录读写权。准备好本地二进制后，在仓库根运行 `python3 -B -m unittest discover -s tests/lab -p test_registry.py -v`，使用[一次性实验库和真实 Proxy](../../tests/lab/test_registry.py)复测。完整业务示例见 [FDE 周报](fde-weekly.md)。
+[迁移 0018](../../db/migrations/0018_registry.up.sql) 和[实验授权](../../db/grants/0018_registry.sql)只给 Proxy 所需权限，通知 Worker 无目录读写权。准备好本地二进制后，在仓库根运行 `python3 -B -m unittest discover -s tests/lab -p test_registry.py -v`，使用[一次性实验库和真实 Proxy](../../tests/lab/test_registry.py)复测。完整业务示例见 [FDE 周报](fde-weekly.md)。

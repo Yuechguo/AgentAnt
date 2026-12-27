@@ -34,7 +34,7 @@ bin/agentant install --runtime cursor
 
 ## 登录独立于安装
 
-目前仅开放本机合成协作。静态下载站点可以部署在 HTTPS 上，**不能**因此将它当作远程 `AGENTANT_URL`。本人在可信终端按[登录与组队](./decisions/cli-identity.md)操作。已有预置绑定时，以下示例使用本轮[沙箱](./development.md)打印的临时目录，凭据随本轮销毁：
+静态下载站点可以部署在 HTTPS 上，**不能**因此将它当作远程 `AGENTANT_URL`。本机容器部署使用 [Compose 登录步骤](../deploy/docker.md)；获准的跨机试点另按[企业身份手册](./decisions/federation.md)设置可信源并登录。以下命令只适用于[一次性沙箱](./development.md)打印的临时目录，凭据随本轮销毁，完整流程见[登录与组队](./decisions/cli-identity.md)：
 
 ```bash
 LAB=/tmp/ant-lab-替换为本轮目录

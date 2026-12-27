@@ -1,6 +1,8 @@
 -- One trusted, synthetic scheduler. No collaboration, notification or identity
 -- grants. The proxy and notification worker receive no access to these tables.
-CREATE ROLE ant_jobs LOGIN;
+-- Only the isolated fixture runs the job and knowledge import clients.
+ALTER ROLE ant_jobs LOGIN;
+ALTER ROLE ant_ingest LOGIN;
 GRANT SELECT, INSERT (run_id,manifest_digest,batch_count),
     UPDATE (state,lease_epoch,lease_until,attempts,ready_at,last_failure)
     ON job_runs TO ant_jobs;

@@ -48,7 +48,7 @@ python3 -B tests/ha/application.py failover --local-disposable --full
 python3 -B tests/ha/application.py restore --local-disposable --full
 ```
 
-`--small` 与 `--quick` 同义，默认 debug；`--small --release` 的输出标为 `release-small`、`reduced:true`；`--full` 总是用 release 应用。`--release` 单独使用不能选择时长或代替 `--local-disposable`。独立的 `tests/lab/mail_reconcile.py --release` 则使用 release 对账万封。以上均经 `sandbox.disposable()` 新建库，用 `make build` 生成的 debug `examples/lab_migrate` 和 `seed.sql`、`jobs.sql`、`tests/lab/grants/*.sql`，不用单测模板。T24 另需本地 Git，`ant-collector` 与 Proxy 使用同一构建模式。对照 `build` 与包检查的 `unpacked_build` 时分别核对应用和迁移程序。拒绝外部 URL、连接配置、令牌参数和选项缩写；子进程沿用沙箱的环境白名单，PG 只监听私有 Unix socket，HTTP 只用 `127.0.0.1` 动态端口。
+`--small` 与 `--quick` 同义，默认 debug；`--small --release` 的输出标为 `release-small`、`reduced:true`；`--full` 总是用 release 应用。`--release` 单独使用不能选择时长或代替 `--local-disposable`。独立的 `tests/lab/mail_reconcile.py --release` 则使用 release 对账万封。以上均经 `sandbox.disposable()` 新建库，用 `make build` 生成的 debug `examples/lab_migrate` 和 `seed.sql`、`jobs.sql`、`db/grants/*.sql`，不用单测模板。T24 另需本地 Git，`ant-collector` 与 Proxy 使用同一构建模式。对照 `build` 与包检查的 `unpacked_build` 时分别核对应用和迁移程序。拒绝外部 URL、连接配置、令牌参数和选项缩写；子进程沿用沙箱的环境白名单，PG 只监听私有 Unix socket，HTTP 只用 `127.0.0.1` 动态端口。
 
 ## D22：读数与断言
 
