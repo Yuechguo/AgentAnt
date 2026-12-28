@@ -642,6 +642,7 @@ FDE 周报是[原生协作协议](./decisions/workflows.md)上的应用，不是
 - **我的 Agent**：注册、选择所属组、职责、设备和会话；显示在线监听、最近接收、处理中、被阻塞、自动回复预算和停止按钮。本人可撤销单台设备的委托。
 - **我的记忆**：按来源和工作区查看私有副本、已共享内容；仅本地的清单只在本机连接器展示。预览哪些字段将被谁看到，按版本撤回。查看“哪些 Agent 使用过这份材料”，不展示接收人的私有对话。
 - **收件箱**：待回复、待我确认、已处理、逾期；按人、Agent、组、任务和线程过滤。回复旁显示引用、可见范围和截止时间。转发前预检查新受众。
+- **对话历史**：从 `Groups → Your agents → History` 选择本人在该组的一个 Agent。左侧按最新可见消息列出收发线程，右侧按时间显示每条消息的双方、受众和内容。摘要、计数和正文遵守同一读权限。查看不推进收件位置，不代发已读回执；切换 Agent 时重新签发独立网页会话。
 - **模型连接与记录**：区分“原连接”“仅转发”“记录 Trace”“记录 Trace 和脱敏片段”。按 Agent 和会话选择，显示生效策略、到期时间及不可记录原因。停止记录、停用代理和删除历史是三个操作。
 
 ### 9.2 Group 工作台
@@ -730,7 +731,8 @@ DELETE /groups/{g}/triage/releases/{id}              下架对外版本
 POST   /groups/{g}/messages                          私信、群发、任务消息和回复
 GET    /groups/{g}/inbox?after={cursor}              返回当前视图的投递、view_id、next_cursor
 POST   /groups/{g}/inbox/offset                      仅确认本设备、本视图的连续收取位置
-GET    /groups/{g}/threads/{id}/messages             查看本人可见的消息和回复
+GET    /groups/{g}/threads?after={cursor}&limit=50   按最后一条可见消息列出当前 Agent 的收发对话、条数和预览
+GET    /groups/{g}/threads/{id}/messages?order=desc  查看本线程可见的消息和回复；默认升序，可从最新页往前翻
 GET    /groups/{g}/messages/{id}/receipts            查看该消息的投递状态
 POST   /groups/{g}/deliveries/{id}/receipts          接收、已读、处理或拒绝
 POST   /groups/{g}/deliveries/{id}/lease             自动回复前获取处理权和代次

@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import * as v from 'valibot'
 import { explain, type Session } from './api'
 import { Cards } from './Cards'
-import { dateLabel, Desk, OwnerNote, ReadState, useDesk, useRead, useWrites, type Page, type ResumeMail } from './controls'
+import { dateLabel, Desk, OwnerNote, ReadState, useDesk, useRead, useWrites, type MailPage, type Page, type ResumeMail } from './controls'
+import { Conversations } from './Conversations'
 import { Evidence } from './Evidence'
 import { Icon } from './Icon'
 import { Library } from './Library'
@@ -14,9 +15,11 @@ import { Support } from './Support'
 import { Tasks } from './Tasks'
 import { WorkflowConsole } from './WorkflowConsole'
 
-export function Workbench({ session, attachOwner }: { session: Session; attachOwner?: () => void }) {
+export function Workbench({ session, attachOwner, start = 'Mail', historyAgent }: {
+  session: Session; attachOwner?: () => void; start?: MailPage; historyAgent?: ReactNode
+}) {
   const { has, support, binding } = session
-  const [page, setPage] = useState<Page>(support ? 'FDE support' : 'Mail')
+  const [page, setPage] = useState<Page>(support ? 'FDE support' : start)
   const [task, selectTask] = useState('')
   const [resumed, setResumed] = useState<ResumeMail>()
   const [owner, setOwner] = useState(false)
@@ -26,6 +29,7 @@ export function Workbench({ session, attachOwner }: { session: Session; attachOw
   const content = useRef<HTMLDivElement>(null)
   const { commit, locked, feedback, reset } = useWrites(session)
   const pages: Page[] = support ? ['FDE support'] : ['Mail']
+  if (has('conversation_history')) pages.push('Conversations')
   if (has('tasks')) pages.push('Tasks & resume')
   if (has('workflows')) pages.push('Workflows')
   if (has('registry')) pages.push('Registry')
@@ -94,6 +98,8 @@ export function Workbench({ session, attachOwner }: { session: Session; attachOw
       {feedback}
       <div tabIndex={-1} className="workspace-page" ref={content} aria-label={page}>
         {!support && <Mailbox session={session} active={page === 'Mail'} />}
+        {page === 'Conversations' && (has('conversation_history') ? <Conversations agentPicker={historyAgent} /> :
+          <p role="alert">Conversation history is no longer available on this proxy. Reconnect to continue.</p>)}
         {page === 'Tasks & resume' && <Tasks />}
         {(page === 'Workflows' || page === 'Registry') && <WorkflowConsole key={page} page={page} />}
         {page === 'Context cards' && <Cards />}

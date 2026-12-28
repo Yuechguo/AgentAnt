@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { Binding, Owner } from './access'
 import { explain, ProxyError, uncertain } from './api'
+import type { MailPage } from './controls'
+import { Icon } from './Icon'
 
 export const tabs = ['Connect', 'Groups', 'Agents & grants', 'Devices'] as const
 export type Tab = typeof tabs[number]
@@ -10,7 +12,8 @@ type Account = {
   owner: Owner
   revision: number
   go: (page: Tab) => void
-  openMail: (binding: Binding) => void
+  historyAvailable: boolean
+  openMail: (binding: Binding, page?: MailPage) => void
   ask: (intent: Intent) => void
   checkCode: (read: () => Promise<void>) => void
 }
@@ -20,6 +23,16 @@ export function useAccount() {
   const context = useContext(AccountDesk)
   if (!context) throw new Error('Missing owner login')
   return context
+}
+
+export function MailButtons({ binding }: { binding: Binding }) {
+  const { historyAvailable, openMail } = useAccount()
+  return <>
+    {historyAvailable && binding.group_id !== 'fde-support' &&
+      <button className="secondary history-link" aria-label={`History for ${binding.agent_id} in ${binding.group_id}`}
+        onClick={() => openMail(binding, 'Conversations')}><Icon name="chat" />History</button>}
+    <button className="secondary" onClick={() => openMail(binding)}>Open Mail</button>
+  </>
 }
 
 export function useExpiry(deadline: number | undefined, expire: () => void) {
@@ -108,7 +121,7 @@ export function useOwnerActions(lifetime: AbortSignal, refresh: () => void) {
   </>
 
   return {
-    locked, feedback, notify,
+    locked, working, feedback, notify,
     ask: (next: Intent) => { if (!locked && !lifetime.aborted) setIntent(next) },
     checkCode: (read: () => Promise<void>) => { if (!locked) void run(read, false) },
   }

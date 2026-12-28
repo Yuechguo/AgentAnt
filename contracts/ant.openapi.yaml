@@ -532,7 +532,7 @@ components:
           items: {type: string, minLength: 1}
           examples:
             - [direct_messages, inbox, claim, resolve, events, identity,
-               group_messages, task_messages, message_threads,
+               group_messages, task_messages, message_threads, conversation_history,
                receipts, tasks, knowledge, contexts, bootstrap, library,
                experts, model_controls, pinned_references, audit, registry, workflows]
     UnixSeconds:

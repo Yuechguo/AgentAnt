@@ -345,6 +345,20 @@ class Intranet(PersistentCluster, unittest.TestCase):
             answer, = cli("alpha", "--session", a, "pending")["deliveries"]
             self.assertEqual((answer["body"], answer["reply_to"], answer["thread_id"]),
                              ("pong", sent["message_id"], sent["thread_id"]))
+            # The Console uses its own session. Neither a group owner token
+            # nor the CLI's device checkpoint is a history credential.
+            threads = f"/groups/{GROUP}/threads"
+            self.call(threads, auth=alice, status=401)
+            browser = self.call("/sessions", {"group_id": GROUP, "agent_id": "alpha", "device_id": "browser"}, alice)
+            chat, = self.call(threads, auth=browser)["threads"]
+            self.assertEqual((chat["thread_id"], chat["message_count"], chat["latest"]["preview"]),
+                             (sent["thread_id"], 2, "pong"))
+            history = threads + "/" + chat["thread_id"] + "/messages?order=desc"
+            self.assertEqual([(m["from_agent_id"], m["body"]) for m in self.call(history, auth=browser)["messages"]],
+                             [("beta", "pong"), ("alpha", "ping")])
+            self.call("/sessions/" + browser["session_id"], {}, alice, method="DELETE")
+            self.call(threads, auth=browser, status=401)
+            self.assertEqual(cli("alpha", "--session", a, "pending")["deliveries"], [answer])
             self.call("/me/listeners/" + rule["approval_id"], auth=alice, method="DELETE", status=404)
             self.call("/me/listeners/" + rule["approval_id"], auth=bob, method="DELETE")
             cli("beta", "--session", b, "online", "--approved", "--once", ok=False)

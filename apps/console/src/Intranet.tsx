@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { authenticate, type Binding, type LoginMode, type MailSession, type Owner } from './access'
 import { explain, ProxyError, uncertain } from './api'
 import { ConsoleHeader } from './ConsoleHeader'
-import { dateLabel, ReadState, useRead } from './controls'
+import { dateLabel, ReadState, useRead, type MailPage } from './controls'
 import { Groups } from './Groups'
 import { Icon } from './Icon'
 import { Onboarding } from './Onboarding'
-import { AccountDesk, tabs, useAccount, useExpiry, useOwnerActions, type Tab } from './ownerControls'
+import { AccountDesk, MailButtons, tabs, useAccount, useExpiry, useOwnerActions, type Tab } from './ownerControls'
 import { AgentsAndGrants, Devices } from './OwnerDevices'
 import { Workbench } from './Workbench'
 import './intranet.css'
@@ -119,12 +119,14 @@ export function Intranet({ origin }: { origin: string }) {
 function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => void }) {
   const [page, go] = useState<Tab>('Connect')
   const [revision, setRevision] = useState(0)
-  const [mail, setMail] = useState<MailSession>()
+  const [lastGroup, setLastGroup] = useState('')
+  const [mail, setMail] = useState<MailSession & { start: MailPage; choices: Binding[] }>()
   const refresh = () => setRevision(value => value + 1)
-  const { locked, feedback, notify, ask, checkCode } = useOwnerActions(owner.lifetime, refresh)
+  const { locked, working, feedback, notify, ask, checkCode } = useOwnerActions(owner.lifetime, refresh)
   const { account } = owner
   const directory = useRead(owner.directory, mail ? false : String(revision))
   const mine = directory.data
+  const historyAvailable = useRead(owner.supportsHistory, mine?.groups.length ? 'history' : false).data === true
 
   function lostMail() {
     if (owner.lifetime.aborted) return
@@ -134,13 +136,36 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
   useExpiry(mail?.expires_at, lostMail)
   useEffect(() => () => mail?.close(), [mail])
 
-  function openMail(binding: Binding) {
+  async function revokeWorkbench(current: MailSession) {
+    current.close()
+    try {
+      await owner.revokeDevice(current.session_id)
+    } catch {
+      throw new ProxyError('Workbench closed locally. Sign out to revoke sessions issued under this login.')
+    }
+  }
+
+  function openMail(binding: Binding, start: MailPage = 'Mail') {
+    // Only offer this owner's bindings in the selected group. A switch is
+    // always an explicit session change, never a request for another inbox.
+    const choices = (mail?.choices ?? mine?.groups ?? []).filter(item => item.group_id === binding.group_id)
+    const target = `${binding.agent_id} in ${binding.group_id} on ${account.device_id}`
     ask({
-      title: 'Open Mail Workbench?',
-      detail: `Start a new session as ${binding.agent_id} in ${binding.group_id} on ${account.device_id}.`,
+      title: mail ? 'Switch agent?' : start === 'Mail' ? 'Open Mail Workbench?' : 'View conversation history?',
+      detail: mail ? `Discard drafts and revoke the ${mail.session.binding.agent_id} Workbench session. Open history as ${target}.` :
+        `Start a new session as ${target}.` + (start === 'Conversations' ? ' Viewing history does not mark messages read.' : ''),
       async send() {
-        const next = await owner.openMail(binding, lostMail)
-        if (!next.session.lifetime.aborted) setMail(next)
+        try {
+          if (mail) await revokeWorkbench(mail)
+          const next = await owner.openMail(binding, lostMail)
+          if (!next.session.lifetime.aborted) {
+            setLastGroup(binding.group_id)
+            setMail({ ...next, start, choices })
+          }
+        } catch (error) {
+          setMail(undefined)
+          throw error
+        }
       },
     })
   }
@@ -149,12 +174,9 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
       title: 'Close Workbench?',
       detail: `Discard drafts and revoke this ${current.session.binding.agent_id} session. Your owner login stays active.`,
       async send() {
-        current.close()
         try {
-          await owner.revokeDevice(current.session_id)
+          await revokeWorkbench(current)
           return 'Workbench session revoked.'
-        } catch {
-          throw new ProxyError('Workbench closed locally. Sign out to revoke sessions issued under this login.')
         } finally {
           setMail(undefined)
         }
@@ -183,8 +205,16 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
     </ConsoleHeader>
     {mail ? <>
       <div className="wrap">{feedback}</div>
-      <Workbench session={mail.session} attachOwner={mail.attachOwner} />
-    </> : <AccountDesk.Provider value={{ owner, revision, go, openMail, ask, checkCode }}>
+      {!working && <Workbench key={mail.session_id} session={mail.session} attachOwner={mail.attachOwner} start={mail.start}
+        historyAgent={mail.choices.length > 1 && <label className="history-agent">View as
+          <select value={mail.session.binding.agent_id} disabled={locked} onChange={event => {
+            const next = mail.choices.find(item => item.agent_id === event.target.value)
+            if (next && next.agent_id !== mail.session.binding.agent_id) openMail(next, 'Conversations')
+          }}>
+            {mail.choices.map(item => <option key={item.agent_id}>{item.agent_id}</option>)}
+          </select>
+        </label>} />}
+    </> : <AccountDesk.Provider value={{ owner, revision, go, openMail, historyAvailable, ask, checkCode }}>
       <main className="wrap workbench account">
         <div className="identity">
           <h1>{account.owner_id}</h1>
@@ -207,7 +237,7 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
             <Onboarding />
             {mine && <MailBindings bindings={mine.groups} />}
           </div>}
-          {page === 'Groups' && <Groups directory={mine} />}
+          {page === 'Groups' && <Groups directory={mine} initialGroup={lastGroup} />}
           {page === 'Agents & grants' && <AgentsAndGrants directory={mine} />}
           {page === 'Devices' && <Devices />}
         </fieldset>
@@ -217,7 +247,7 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
 }
 
 function MailBindings({ bindings }: { bindings: Binding[] }) {
-  const { go, openMail } = useAccount()
+  const { go } = useAccount()
   return <section className="panel">
     <div className="row"><h2>Mail Workbench</h2><Icon name="mail" /></div>
     {!bindings.length ? <>
@@ -230,7 +260,7 @@ function MailBindings({ bindings }: { bindings: Binding[] }) {
       <p>Choose a binding to start a separate session in this tab.</p>
       {bindings.map(item => <div key={`${item.group_id}/${item.agent_id}`} className="row subpanel">
         <div><strong>{item.agent_id}</strong><small>Group · {item.group_id}</small></div>
-        <button className="secondary" onClick={() => openMail(item)}>Open Mail</button>
+        <div className="row"><MailButtons binding={item} /></div>
       </div>)}
     </>}
   </section>

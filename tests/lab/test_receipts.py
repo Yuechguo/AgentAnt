@@ -15,6 +15,7 @@ from tests.isolation.oracle import Run, assert_deliveries
 
 
 OFFSET = INBOX + "/offset"
+THREADS = GROUP + "/threads"
 STOP = INBOX + "/automation/stop"
 LISTENERS = """
     FROM pg_stat_activity WHERE datname=current_database() AND usename='ant_proxy'
@@ -71,7 +72,7 @@ class Receipts(LabCase):
             actual.append(row)
         assert_deliveries(expected, actual)
 
-    def assert_clients(self, other, expected):
+    def assert_clients(self, other, expected, history):
         # Use the actual CLI and console transport/decoder, on different
         # devices and proxies. Neither process receives expected message IDs.
         cli = subprocess.run(
@@ -96,7 +97,13 @@ class Receipts(LabCase):
                 const client = await connect(process.env.AGENTANT_LAB_TOKEN, life.signal,
                                              () => life.abort(), transport)
                 const rows = await client.inbox()
-                console.log(JSON.stringify(rows.map(r => [r.message_id, r.delivery_id, r.state])))
+                const { threads } = await client.conversations()
+                const { messages } = await client.conversation(threads[0].thread_id)
+                console.log(JSON.stringify({
+                    inbox: rows.map(r => [r.message_id, r.delivery_id, r.state]),
+                    latest: threads.map(t => t.latest.message_id),
+                    timeline: messages.map(m => m.message_id),
+                }))
                 life.abort()
             """,
         )
@@ -106,7 +113,68 @@ class Receipts(LabCase):
         rows = json.loads(cli.stdout)["deliveries"]
         projection = [[r["message_id"], r["delivery_id"], r["state"]] for r in rows]
         self.assertCountEqual(projection, expected)
-        self.assertCountEqual(json.loads(console.stdout), expected)
+        view = json.loads(console.stdout)
+        self.assertCountEqual(view["inbox"], expected)
+        self.assertEqual(view["latest"], [history[-1], expected[0][0]])
+        self.assertEqual(view["timeline"], history)
+
+    def test_conversation_history_is_a_read_only_view_of_authorized_sent_and_received_mail(self):
+        self.request(THREADS, self.lab.owner("a"), status=401)
+        self.request(THREADS, "isolated", status=404)
+        for params in ("limit=0", "limit=51", "agent_id=cache-b", "after=bad"):
+            self.request(THREADS + "?" + params, status=400)
+        self.assertEqual(self.request(THREADS)["threads"], [])
+
+        sent = self.send("no-answer", message(body="问题" * 120))
+        root = self.send("public", {**message(), "target": {"kind": "group", "id": "pd-routing"}})
+        task = self.send("task", {**message(), "target": {"kind": "task", "id": "t-42"}})
+        public = self.request(THREADS, "review-c")
+        self.assertEqual([t["thread_id"] for t in public["threads"]], [root["thread_id"]])
+        branch = self.send("private", {**message("route-a", "Private answer"), "type": "answer",
+                                       "reply_to": root["message_id"]}, "cache-b")
+        # Even the count, preview and activity order must ignore an invisible reply.
+        self.assertEqual(self.request(THREADS, "review-c"), public)
+        self.request(THREADS + "?after=" + branch["message_id"], "review-c", status=410)
+        # The original group post is still readable, but no longer anchors
+        # the thread for the two participants who can see the reply.
+        self.request(THREADS + "?after=" + root["message_id"], status=410)
+        self.assertEqual(self.request(THREADS + "?after=" + root["message_id"], "review-c")["threads"], [])
+        self.assertEqual(self.request(THREADS, "other-workspace")["threads"], [])
+        first = self.request(THREADS + "?limit=2")
+        self.assertEqual((first["group_id"], first["agent_id"], first["membership_epoch"]),
+                         ("pd-routing", "route-a", 1))
+        chat, work = first["threads"]
+        self.assertEqual((chat["scope"], chat["message_count"], chat["thread_id"]),
+                         ("group", 2, root["thread_id"]))
+        self.assertEqual(chat["latest"]["target"], {"kind": "agent", "id": "route-a"})
+        self.assertEqual((chat["latest"]["preview"], chat["latest"]["from_agent_id"]),
+                         ("Private answer", "cache-b"))
+        self.assertEqual((work["task_id"], work["scope"]), ("t-42", "task"))
+        self.assertEqual(first["next_cursor"], task["message_id"])
+        last = self.request(THREADS + "?after=" + first["next_cursor"])
+        unanswered, = last["threads"]
+        self.assertEqual(unanswered["thread_id"], sent["thread_id"])
+        self.assertEqual(unanswered["latest"]["preview"], "问题" * 80)
+        self.assertIsNone(last["next_cursor"])
+        self.request(thread(root) + "?order=bad", status=400)
+        newest = self.request(thread(root) + "?order=desc&limit=1")
+        self.assertEqual(newest["next_cursor"], branch["message_id"])
+        self.assertEqual(newest["messages"][0]["created_at"], chat["latest"]["created_at"])
+        older = self.request(thread(root) + "?order=desc&after=" + newest["next_cursor"])
+        self.assertEqual([m["message_id"] for m in older["messages"]], [root["message_id"]])
+        self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE state<>'queued'"), "0")
+        self.assertEqual(self.sql("SELECT count(*) FROM inbox_pages"), "0")
+
+        # A device checkpoint may empty the inbox, not the conversation list.
+        self.request(OFFSET, "cache-b", proof(self.page()), "save")
+        self.assertEqual(self.page()["deliveries"], [])
+        self.assertEqual(len(self.request(THREADS, "cache-b")["threads"]), 3)
+        self.sql("UPDATE task_agents SET mail_grant_id=NULL WHERE agent_id='route-a'")
+        self.request(THREADS + "?after=" + first["next_cursor"], status=410)
+        self.assertEqual([t["thread_id"] for t in self.request(THREADS)["threads"]],
+                         [root["thread_id"], sent["thread_id"]])
+        self.sql("UPDATE deliveries SET state='revoked' WHERE agent_id='route-a'")
+        self.assertEqual(self.request(THREADS)["threads"][0], public["threads"][0])
 
     def test_t11_one_inbox_per_letter_per_recipient_and_private_branch(self):
         run = Run()
@@ -147,7 +215,8 @@ class Receipts(LabCase):
         self.assertEqual(seqs(self.page(pending="true")), [2])
         self.assertEqual(seqs(self.page("review-c", pending="true")), [1, 2])
         self.assert_clients(other, [[row["message_id"], row["delivery_id"], state]
-                                    for row, state in ((root, "declined"), (first, "queued"), (second, "done"))])
+                                    for row, state in ((root, "declined"), (first, "queued"), (second, "done"))],
+                            [one["message_id"], two["message_id"], branch["message_id"]])
         # Detach and reattach a notification-only subscriber. Even repeated
         # hints cannot run a handler or add a second delivery.
         for port in (self.port, other):
@@ -319,6 +388,7 @@ class Receipts(LabCase):
         self.request(OFFSET, "rejoined", proof(old_binding), "old", status=410)
         self.mark(old_binding["deliveries"][0], "received", "former", "rejoined", status=404)
         self.assertFalse(self.page("rejoined", pending="true")["deliveries"])
+        self.assertEqual(self.request(THREADS, "rejoined")["threads"], [])
         self.send("fresh")
         self.assertEqual(seqs(self.page("rejoined")), [1])
 
@@ -443,6 +513,7 @@ class Receipts(LabCase):
         self.assertEqual(len(self.request(thread(sent))["messages"]), 2)
         self.request(reviews, data={**pin, "action": "withdraw"}, key="withdraw", owner=a)
         for actor in ("route-a", "cache-b", "review-c"):
+            self.assertEqual(self.request(THREADS, actor)["threads"], [])
             for path in (thread(sent), states(sent), states(reply)):
                 run.check(actor, "revoked", self.request(path, actor, status=404))
             self.assertFalse(self.page(actor, pending="true")["deliveries"])

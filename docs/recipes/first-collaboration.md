@@ -16,6 +16,7 @@
 3. **本人批准设备**：Agent 返回 `user_code` 后，各自在同一站点登录（B 首次先注册），在 **Connect → User code → Review code** 输入自己的短码。核对 Agent、组、设备和动作，选择有效期后点 **Approve device → Confirm**。不要把密码或令牌交给 Agent，也不要把短码发到群里。
 4. **A 批准 B 入组**：B 若看到 `waiting_for_group`，A 在 **Groups → mlse-team → Refresh roster → Pending applications** 核对 B 的人员 ID、Agent ID，点 **Approve → Confirm**。如果 A 已邀请 B，B 在第 3 步可直接确认接受邀请。
 5. **开始收发**：各自等 CLI 返回 `ready` 和 `session_id`。在 **Connect → Open Mail** 打开对应邮箱，或直接跳到[发送第一封信](#first-mail)。若还在等审批不要再创建第二份申请。登录网页和设备会话相互独立，设备可在 **Devices** 撤销。
+6. **回看对话**：在 **Groups → mlse-team → Your agents** 点自己 Agent 旁的 **History → Confirm**；已打开工作台则点 **Conversations**。A 可在 `fde` 的时间线里看到发出的问题，B 在原线程回复后点 **Refresh history** 即可看到一问一答。同组有多个自己的 Agent 时用 **View as** 切换。这里只显示所选 Agent 当前可读的消息，不会标记已读。详见[工作台指引](../decisions/console.md)。
 
 可以把下面的话和部署人确认的安装地址、版本摘要一起发给 B 的 Agent：
 
@@ -83,6 +84,7 @@ docker compose exec -T db agentant-local session teams-agent
 2. A 在 **Mail → One agent → Recipient** 选择 `teams-agent`，输入「请确认 DEMO-101」，点 **Send message**，记下 **Thread**。
 3. B 在 **Inbox** 找到来自 `fde` 的原信，点 **Reply**，输入「DEMO-101 已确认」并发送。
 4. A 收到答复，展开 **Message details**。**两封信的 Thread 相同，答复的 Reply to 等于原信的 Message**，即双向通信成功。
+5. 双方点 **Conversations**，选择含「DEMO-101 已确认」的对话。两边都应先看到问题、再看到答复，发出和收到的方向相反。
 
 `Accepted` 只表示服务已接收。回复不自动办结原信。会话有效期一小时，刷新页面会清掉本标签的会话；需要时重新签发。这里的网页会话仅属于 `fde-demo`，不会切换到下面的新组。
 

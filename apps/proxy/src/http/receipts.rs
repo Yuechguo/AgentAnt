@@ -1,6 +1,6 @@
 use super::{App, ResponseResult, flow::Call};
 use ant_postgres::receipts::{
-    self as store, Empty, InboxQuery, Offset, Processing, Receipt, ThreadPage, Ticket,
+    self as store, Empty, InboxQuery, Offset, Processing, Receipt, ThreadList, ThreadPage, Ticket,
 };
 use axum::{
     Json, Router,
@@ -20,6 +20,7 @@ pub(super) fn routes() -> Router<App> {
     Router::new()
         .route("/groups/{g}/inbox", get(inbox))
         .route("/groups/{g}/inbox/offset", post(offset))
+        .route("/groups/{g}/threads", get(threads))
         .route("/groups/{g}/threads/{id}/messages", get(thread_messages))
         .route("/groups/{g}/messages/{id}/receipts", get(receipts))
         .route("/groups/{g}/deliveries/{id}/receipts", post(receipt))
@@ -57,6 +58,10 @@ async fn inbox(call: Call, Path(g): Path<String>, Query(query): Query<InboxQuery
 
 async fn offset(call: Call, Path(g): Path<String>, Json(body): Json<Offset>) -> Reply {
     Ok(Json(store::offset(call.open(&g).await?, body).await?))
+}
+
+async fn threads(call: Call, Path(g): Path<String>, Query(page): Query<ThreadList>) -> Reply {
+    Ok(Json(store::threads(call.open(&g).await?, page).await?))
 }
 
 async fn thread_messages(

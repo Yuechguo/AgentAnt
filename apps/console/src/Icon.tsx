@@ -1,6 +1,7 @@
 const paths = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  chat: 'M5 3h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2z M7 7h7M7 10h4 M10 18h6l5 3V9',
   inbox: 'M3 13l3-9h12l3 9v7H3z M3 13h5l2 3h4l2-3h5',
   refresh: 'M20 10a8 8 0 0 0-14-3L4 9m0-5v5h5 M4 14a8 8 0 0 0 14 3l2-2m0 5v-5h-5',
   send: 'M21 3 3 10l8 3 3 8 7-18z M11 13 21 3',

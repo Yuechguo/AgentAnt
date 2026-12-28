@@ -35,6 +35,37 @@ paths:
                   view_id: {$ref: '#/components/schemas/UUID'}
                   position: {type: integer, minimum: 1}
         default: {$ref: '#/components/responses/Error'}
+  /ant/v1/groups/{g}/threads:
+    get:
+      operationId: list_threads
+      description: |
+        Sent and received conversations for this Agent binding, newest visible
+        message first. Counts, previews and ordering include only messages the
+        caller can still read. Does not read or advance device offsets or receipts.
+        Use next_cursor as after. Restart at the newest page on a stale cursor.
+      parameters:
+        - {$ref: '#/components/parameters/Group'}
+        - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 50}}
+      responses:
+        '200':
+          description: One summary per thread. The cursor is the last summary's latest visible message ID.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [agent_id, group_id, membership_epoch, threads, next_cursor]
+                properties:
+                  agent_id: {$ref: '#/components/schemas/Identifier'}
+                  group_id: {$ref: '#/components/schemas/Identifier'}
+                  membership_epoch: {$ref: '#/components/schemas/MembershipEpoch'}
+                  next_cursor: {$ref: '#/components/schemas/NullableUUID'}
+                  threads:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/MailThreadSummary'}
+        default: {$ref: '#/components/responses/Error'}
   /ant/v1/groups/{g}/threads/{id}/messages:
     get:
       operationId: thread_messages
@@ -44,9 +75,10 @@ paths:
         - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
         - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 50}}
+        - {name: order, in: query, schema: {type: string, enum: [asc, desc], default: asc}}
       responses:
         '200':
-          description: Ordered by creation time and message ID. Continue with next_cursor when non-null.
+          description: Ordered by creation time and message ID. Continue with next_cursor in the same order.
           content:
             application/json:
               schema:
@@ -279,6 +311,26 @@ components:
     MailTimestamp: {type: [integer, 'null'], minimum: 0, description: Unix seconds or null before the transition.}
     MailLeaseEpoch: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
     MailEmpty: {type: object, additionalProperties: false}
+    MailThreadSummary:
+      type: object
+      additionalProperties: false
+      required: [thread_id, scope, task_id, message_count, latest]
+      properties:
+        thread_id: {$ref: '#/components/schemas/UUID'}
+        scope: {type: string, enum: [agent, group, task], description: Original thread scope. The latest reply can be private.}
+        task_id:
+          oneOf: [{$ref: '#/components/schemas/Identifier'}, {type: 'null'}]
+        message_count: {type: integer, minimum: 1}
+        latest:
+          type: object
+          additionalProperties: false
+          required: [message_id, created_at, from_agent_id, target, preview]
+          properties:
+            message_id: {$ref: '#/components/schemas/UUID'}
+            created_at: {$ref: '#/components/schemas/UnixSeconds'}
+            from_agent_id: {$ref: '#/components/schemas/Identifier'}
+            target: {$ref: '#/components/schemas/MessageTarget'}
+            preview: {type: string, minLength: 1, maxLength: 160}
     MailThreadEntry:
       type: object
       additionalProperties: false
@@ -286,6 +338,7 @@ components:
       properties:
         message_id: {$ref: '#/components/schemas/UUID'}
         thread_id: {$ref: '#/components/schemas/UUID'}
+        created_at: {$ref: '#/components/schemas/UnixSeconds'}
         from_agent_id: {$ref: '#/components/schemas/Identifier'}
         target: {$ref: '#/components/schemas/MessageTarget'}
         task_id: {$ref: '#/components/schemas/Identifier'}

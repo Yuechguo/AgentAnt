@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { Directory } from './access'
 import { IdField, ReadState, useRead } from './controls'
-import { AgentChoice, OwnerForm, useAccount } from './ownerControls'
+import { AgentChoice, MailButtons, OwnerForm, useAccount } from './ownerControls'
 
-export function Groups({ directory }: { directory?: Directory }) {
+export function Groups({ directory, initialGroup }: { directory?: Directory; initialGroup: string }) {
   const { owner, ask, go } = useAccount()
-  const [selection, select] = useState('')
+  const [selection, select] = useState(initialGroup)
   if (!directory) return null
   const { memberships, agents, invitations } = directory
   const current = memberships.find(m => m.group_id === selection) ?? memberships[0]
@@ -85,7 +85,7 @@ export function Groups({ directory }: { directory?: Directory }) {
 function Membership({ directory, membership }: {
   directory: Directory; membership: Directory['memberships'][number]
 }) {
-  const { owner, ask, openMail, go } = useAccount()
+  const { owner, ask, go } = useAccount()
   const group = membership.group_id
   const admin = membership.role === 'owner'
   const bound = directory.groups.filter(item => item.group_id === group)
@@ -102,7 +102,7 @@ function Membership({ directory, membership }: {
         {bound.map(item => <div key={item.agent_id} className="tile row">
           <strong>{item.agent_id}</strong>
           <div className="row">
-            <button className="secondary" onClick={() => openMail(item)}>Open Mail</button>
+            <MailButtons binding={item} />
             <DisableAgent group={group} agent={item.agent_id} />
           </div>
         </div>)}

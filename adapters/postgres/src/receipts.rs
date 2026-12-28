@@ -2,9 +2,11 @@
 //! An authorized thread member is not necessarily a reader of every message.
 
 mod automation;
+mod history;
 mod views;
 
 pub use automation::{Empty, Processing, Ticket, lease, process, question, stop};
+pub use history::{ThreadList, ThreadPage, thread_messages, threads};
 pub use views::{InboxQuery, Offset, inbox, offset};
 
 use crate::{db_error, flow::Flow};
@@ -25,6 +27,10 @@ struct Letter {
     state: Option<String>,
     message_id: Uuid,
     thread_id: Uuid,
+    // The legacy inbox projection does not include a timestamp.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<i64>,
     from_agent_id: String,
     #[serde(skip)]
     to_agent_id: Option<String>,
@@ -36,6 +42,14 @@ struct Letter {
     reply_to: Option<Uuid>,
     asset_refs: Value,
     context_refs: Value,
+}
+
+fn target(group: &str, recipient: Option<&str>, task: Option<&str>) -> Value {
+    match (recipient, task) {
+        (Some(id), _) => json!({"kind":"agent","id":id}),
+        (_, Some(id)) => json!({"kind":"task","id":id}),
+        _ => json!({"kind":"group","id":group}),
+    }
 }
 
 /// Even the ID of a parent may have gone out of scope after a private
@@ -68,11 +82,7 @@ async fn letters(f: &mut Flow, rows: Vec<Letter>) -> Result<Vec<Value>> {
         .map(|mut m| {
             m.reply_to = m.reply_to.filter(|id| visible.contains(id));
             let mut wire = serde_json::to_value(&m).map_err(|_| Error::Unavailable)?;
-            wire["target"] = match (&m.to_agent_id, &m.task_id) {
-                (Some(id), _) => json!({"kind":"agent","id":id}),
-                (_, Some(id)) => json!({"kind":"task","id":id}),
-                _ => json!({"kind":"group","id":a.group_id}),
-            };
+            wire["target"] = target(&a.group_id, m.to_agent_id.as_deref(), m.task_id.as_deref());
             Ok(wire)
         })
         .collect()
@@ -83,62 +93,6 @@ fn page_size(limit: Option<u8>) -> Result<usize> {
         n @ 1..=50 => Ok(usize::from(n)),
         _ => Err(Error::Invalid),
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ThreadPage {
-    after: Option<Uuid>,
-    limit: Option<u8>,
-}
-
-pub async fn thread_messages(mut f: Flow, id: Uuid, page: ThreadPage) -> Result<Value> {
-    let size = page_size(page.limit)?;
-    let a = &f.actor;
-    // Include the anchor in the authorized result, then verify and discard
-    // it. A guessed ID on an invisible branch cannot select a page.
-    let mut rows = sqlx::query_as::<_, Letter>(
-        "SELECT d.delivery_id,d.seq,d.state,m.message_id,m.thread_id,m.from_agent_id,
-                m.to_agent_id,t.task_id,m.kind,m.body,m.reply_to,m.asset_refs,m.context_refs
-           FROM messages m JOIN threads t USING (workspace_id,group_id,thread_id)
-           LEFT JOIN permitted_deliveries d
-             ON (d.workspace_id,d.group_id,d.message_id,d.agent_id,d.membership_epoch)
-              = (m.workspace_id,m.group_id,m.message_id,$3,$4)
-            AND d.state NOT IN ('expired','revoked')
-          WHERE m.workspace_id=$1 AND m.group_id=$2 AND m.thread_id=$5
-            AND (d.delivery_id IS NOT NULL OR
-                 (m.from_agent_id=$3 AND m.from_epoch=$4 AND EXISTS (
-                    SELECT FROM permitted_mail_authors p
-                     WHERE p.workspace_id=$1 AND p.group_id=$2 AND p.agent_id=$3
-                       AND p.membership_epoch=$4 AND p.message_id=m.message_id)))
-            AND ($6::uuid IS NULL OR (m.created_at,m.message_id) >= (
-                 SELECT created_at,message_id FROM messages
-                  WHERE workspace_id=$1 AND group_id=$2 AND thread_id=$5 AND message_id=$6))
-          ORDER BY m.created_at,m.message_id LIMIT $7",
-    )
-    .bind(&a.workspace_id)
-    .bind(&a.group_id)
-    .bind(&a.agent_id)
-    .bind(a.membership_epoch)
-    .bind(id)
-    .bind(page.after)
-    .bind(size as i64 + 2)
-    .fetch_all(&mut *f.tx)
-    .await
-    .map_err(db_error)?;
-    if let Some(after) = page.after {
-        if rows.first().map(|m| m.message_id) != Some(after) {
-            return Err(Error::BadCursor);
-        }
-        rows.remove(0);
-    } else if rows.is_empty() {
-        return Err(Error::NotFound);
-    }
-    let next = (rows.len() > size).then(|| rows[size - 1].message_id);
-    rows.truncate(size);
-    let messages = letters(&mut f, rows).await?;
-    f.finish(json!({"thread_id":id,"messages":messages,"next_cursor":next}))
-        .await
 }
 
 /// An author sees the surviving recipient set. Other recipients see only

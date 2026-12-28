@@ -247,7 +247,7 @@ async fn capabilities() -> Json<Value> {
         "min_client_version": "0.1.0",
         "event_schema_versions": [1],
         "features": ["direct_messages", "inbox", "claim", "resolve", "events", "identity",
-                     "group_messages", "task_messages", "message_threads",
+                     "group_messages", "task_messages", "message_threads", "conversation_history",
                      "receipts","tasks","knowledge","contexts","bootstrap","library",
                      "experts","model_controls","pinned_references","audit","registry","workflows"]
     }))

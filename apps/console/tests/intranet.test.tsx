@@ -21,6 +21,8 @@ const issued = {
   ...binding, status: 'issued', device_id: owner.device_id, expires_at: owner.expires_at,
   token: 'synthetic-agent-credential', session_id: crypto.randomUUID(),
 }
+const helper = { ...binding, agent_id: 'lee-helper' }
+const helperSession = { ...issued, ...helper, session_id: crypto.randomUUID(), token: 'synthetic-helper-credential' }
 const created = (data: object) => Response.json(data, { status: 201 })
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 function fill(label: string | RegExp, value: string, form?: string) {
@@ -50,6 +52,7 @@ function mount(handle: (call: Call) => Response | Promise<Response> | undefined)
     const result = handle(call)
     if (result) return result
     if (path === '/access/config') return Response.json({ mode: 'intranet', origin })
+    if (path === '/capabilities') return Response.json({ ...capabilities, event_schema_versions: [] })
     if (path === '/access/login' || path === '/access/register') return created(owner)
     if (path === '/me/groups') return Response.json({ memberships: [], groups: [] })
     if (path === '/me/agents') return Response.json({ agents: [{ agent_id: binding.agent_id }] })
@@ -79,13 +82,13 @@ afterEach(() => {
   for (const { path, method, headers, init } of calls.splice(0)) {
     expect(init).toMatchObject({ credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error',
       referrerPolicy: method === 'GET' ? 'no-referrer' : 'same-origin' })
-    for (const secret of [password, request.user_code, owner.token, issued.token]) {
+    for (const secret of [password, request.user_code, owner.token, issued.token, helperSession.token]) {
       expect(path).not.toContain(secret)
       expect(html).not.toContain(secret)
     }
     if (['/access/config', '/access/login', '/access/register', '/capabilities'].includes(path)) {
       expect(headers.has('Authorization')).toBe(false)
-    } else if (headers.get('Authorization') !== `Bearer ${issued.token}`) {
+    } else if (![issued, helperSession].some(s => headers.get('Authorization') === `Bearer ${s.token}`)) {
       expect(headers.get('Authorization')).toBe(`Bearer ${owner.token}`)
     }
     if (method !== 'GET') {
@@ -341,6 +344,84 @@ it('opens the original Mail Workbench with an isolated session, revokes it on cl
   expect(writes().at(-1)).toMatchObject({ path: `/logins/${owner.login_id}`, method: 'DELETE', body: {} })
   expect(screen.getByLabelText('Password')).toHaveProperty('value', '')
   expect(screen.queryByText('Mail Workbench')).toBeNull()
+})
+
+it('opens History from Groups and revokes the old Workbench before switching to another of my agents', async () => {
+  const elsewhere = { ...binding, group_id: 'other-team', agent_id: 'other-agent' }
+  const revoke = Promise.withResolvers<Response>()
+  const path = `/groups/${binding.group_id}/threads`
+  const thread_id = crypto.randomUUID()
+  const message = {
+    message_id: crypto.randomUUID(), from_agent_id: binding.agent_id, created_at: 1700000000,
+    target: { kind: 'agent', id: 'bob-dev' },
+  }
+  mount(({ path: url, headers, body }) => {
+    const auth = headers.get('Authorization')
+    const first = auth === `Bearer ${issued.token}`
+    if (url === '/me/groups') return Response.json(auth === `Bearer ${owner.token}` ? {
+      groups: [binding, helper, elsewhere],
+      memberships: [{ group_id: elsewhere.group_id, role: 'member' }, { group_id: binding.group_id, role: 'owner' }],
+    } : { groups: [first ? binding : helper] })
+    if (url === '/me/team/mlse-team') return Response.json({
+      members: [{ owner_id: 'bob', role: 'member', agents: ['bob-dev'] }], requests: [],
+    })
+    if (url === '/sessions') return created((body as typeof binding).agent_id === binding.agent_id ? issued : helperSession)
+    if (url === `/sessions/${issued.session_id}`) return revoke.promise
+    if (url === `/sessions/${helperSession.session_id}`) return Response.json({ status: 'revoked' })
+    if (url === path) return Response.json({
+      ...(first ? binding : helper), next_cursor: null,
+      threads: first ? [{ thread_id, scope: 'agent', task_id: null, message_count: 1,
+        latest: { ...message, preview: 'First agent only' } }] : [],
+    })
+    if (url === `${path}/${thread_id}/messages?order=desc`) return Response.json({
+      thread_id, next_cursor: null,
+      messages: [{ ...message, thread_id, reply_to: null, type: 'question', body: 'First agent only' }],
+    })
+  })
+  await signIn()
+  const entry = `History for ${binding.agent_id} in ${binding.group_id}`
+  await screen.findByRole('button', { name: entry })
+  click('Groups')
+  click(/^mlse-team/)
+  await screen.findByText('Manage group')
+  expect(screen.queryByRole('button', { name: /History for bob/ })).toBeNull()
+  expect(calls.some(c => c.path.startsWith(path))).toBe(false)
+  await confirm(entry)
+  await screen.findByText('First agent only', { selector: 'p' })
+  expect(screen.getByRole('button', { name: 'Conversations' }).getAttribute('aria-current')).toBe('page')
+  const picker = screen.getByRole('combobox', { name: 'View as' })
+  expect(within(picker).getAllByRole('option').map(o => o.textContent)).toEqual([binding.agent_id, helper.agent_id])
+  fireEvent.change(picker, { target: { value: helper.agent_id } })
+  click('Cancel')
+  expect(picker).toHaveProperty('value', binding.agent_id)
+  click('Use Owner login')
+  fireEvent.change(picker, { target: { value: helper.agent_id } })
+  await act(async () => { click('Confirm') })
+  expect(document.body.textContent).not.toContain('First agent only')
+  expect(writes().map(w => w.path)).toEqual(['/access/login', '/sessions', `/sessions/${issued.session_id}`])
+  expect(calls.find(c => c.path === path)?.init.signal?.aborted).toBe(true)
+  await act(async () => { revoke.resolve(Response.json({ status: 'revoked' })) })
+  await screen.findByText(/No conversations visible/)
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(helper.agent_id)
+  expect(screen.getByText('Use Owner login')).toBeTruthy()
+  const reads = calls.filter(c => c.path.startsWith(path))
+  expect(reads.map(c => c.headers.get('Authorization'))).toEqual(
+    [issued, issued, helperSession].map(s => `Bearer ${s.token}`))
+  expect(reads.every(c => c.method === 'GET' && !c.headers.has('X-Owner-Authorization'))).toBe(true)
+  await confirm('Close Workbench')
+  await screen.findByRole('button', { name: entry })
+  expect(writes().at(-1)).toMatchObject({ method: 'DELETE', path: `/sessions/${helperSession.session_id}` })
+})
+
+it('keeps Open Mail but hides history shortcuts on a proxy without conversation history', async () => {
+  mount(({ path }) => {
+    if (path === '/capabilities') return Response.json({ ...capabilities, features: ['inbox'] })
+    if (path === '/me/groups') return Response.json({ groups: [binding], memberships: [] })
+  })
+  await signIn()
+  await screen.findByText('Open Mail')
+  expect(screen.queryByText('History')).toBeNull()
+  expect(writes()).toHaveLength(1)
 })
 
 it('applies by name, accepts an invitation with the selected agent, binds and leaves as a member', async () => {

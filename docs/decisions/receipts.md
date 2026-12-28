@@ -13,7 +13,15 @@
 
 `POST /inbox/offset` 发送 `{"view_id":"<页上的 view_id>","next_cursor":"<页上的 offset_cursor>"}`。成功返回 `view_id, position`。持久化页面后按页确认，不能提交 `seq`，不得跳页。提交成功后无 `after` 的同视图 GET 从该设备的位置补拉。若只看未处理信，一律用 `pending=true`。
 
-`GET /inbox` 由 `receipts::routes()` 唯一注册，契约在 [主协议](../../contracts/ant.openapi.yaml)。其余八个操作见 [收件片段](../../contracts/parts/receipts.yaml)。
+`GET /inbox` 由 `receipts::routes()` 唯一注册，契约在 [主协议](../../contracts/ant.openapi.yaml)。其余操作见 [收件片段](../../contracts/parts/receipts.yaml)。
+
+## 只读对话历史
+
+Proxy 声明 `conversation_history` 后，当前 Agent 可以用 `GET /threads?limit=20` 列出本组内仍可读的收发线程，包含已发出但尚未收到回复的对话。按最新可见消息的创建时间、消息 ID 倒序排列。返回绑定的 `group_id、agent_id、membership_epoch`、`threads[]` 和 `next_cursor`。不能传另一个 Agent ID，也不能直接用 Owner 登录读取。
+
+- 每项的 `scope` 是原线程范围，`message_count` 仅统计当前可读的消息。`latest` 包含 `message_id、created_at`（Unix 秒）、`from_agent_id、target、preview`（正文前 160 个字符）。群内私下回复的 `target.kind` 为 `agent`；其他群成员的预览、计数、排序和游标均不因这条回复而改变。
+- 用 `GET /threads/T/messages?order=desc` 读最近一页，展示时将本页倒序恢复为从早到晚。省略 `order` 或指定 `asc` 仍从最早一页开始。列表和消息页分别支持 `limit=1..50`（默认 50），各用上一页的 `next_cursor` 作为 `after`，不要混用方向或游标。列表游标是上页最后一个线程的最新可见消息 ID；该消息失权或不再最新时返回 `410`，从首页重新读取。
+- 两个 GET 都重查当前成员周期、任务与引用权限，不创建收件页、不改变回执和设备位置。已提交 `/inbox/offset` 不会清空对话历史。没有可见消息的线程从列表消失，直接打开返回 `404`。
 
 ## 一封信、一个收件人、一份状态
 
@@ -21,7 +29,7 @@
 
 1. 本地持久化投递后，`POST /deliveries/D/receipts` 发 `{"state":"received"}`；明确打开再发 `{"state":"read"}`；实际处理或归档后再发 `{"state":"done"}`。每次返回 `delivery_id、message_id、state`。也可以从任一开放态提交 `{"state":"declined"}`。按 `DeliveryState::advance` 处理：重复、迟到不能倒退，越级或改变终态返回 `409`。回复不结案，结案不代表任务验收。
 2. `GET /messages/M/receipts`：作者仅见仍获准的收件人；其他收件人只能看到自己。`receipts[]` 给出 `agent_id、delivery_id、state` 及首次 `received_at、read_at、closed_at`（Unix 秒，未发生为 null），无他人设备位置。没有可见投递时 `404`。
-3. `GET /threads/T/messages?limit=20` 返回按创建时间和消息 ID 排序的 `messages[]`。非空 `next_cursor` 是本页末条消息 ID，用 `?limit=20&after=...` 继续。仅本人收件行附 `delivery_id、seq、state`；不因群线程成员身份显示他人的私有分支。读和重试都重查当前授权：收件走 `permitted_deliveries` 并排除 `expired / revoked`，作者走 `permitted_mail_authors`。引用或任务权失效时不返回受保护的正文和引用。
+3. `GET /threads/T/messages?limit=20` 返回按创建时间和消息 ID 排序的 `messages[]`，`created_at` 为 Unix 秒。非空 `next_cursor` 是本页末条消息 ID，用 `?limit=20&after=...` 继续。仅本人收件行附 `delivery_id、seq、state`；不因群线程成员身份显示他人的私有分支。读和重试都重查当前授权：收件走 `permitted_deliveries` 并排除 `expired / revoked`，作者走 `permitted_mail_authors`。引用或任务权失效时不返回受保护的正文和引用。
 
 ## 断线与多设备
 

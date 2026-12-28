@@ -93,7 +93,7 @@ INTRANET_PUBLIC = {route for route, (_, scope, _) in INTRANET.items() if scope =
 INTRANET_PATHS = {path for _, path in INTRANET}
 FEATURES = [
     "direct_messages", "inbox", "claim", "resolve", "events", "identity",
-    "group_messages", "task_messages", "message_threads",
+    "group_messages", "task_messages", "message_threads", "conversation_history",
     "receipts", "tasks", "knowledge", "contexts", "bootstrap", "library",
     "experts", "model_controls", "pinned_references", "audit", "registry", "workflows",
 ]

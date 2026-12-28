@@ -72,6 +72,26 @@ export const inbox = v.object({
     reply_to: v.nullable(uuid),
   })),
 })
+export const threadEntry = {
+  ...ids, ...content, reply_to: v.nullable(uuid), target, from_agent_id: identifier,
+  task_id: v.optional(identifier), state: v.optional(state),
+}
+const summary = v.strictObject({
+  thread_id: uuid, scope: v.picklist(['agent', 'group', 'task']), task_id: v.nullable(identifier),
+  message_count: positive,
+  latest: v.strictObject({
+    message_id: uuid, from_agent_id: identifier, target, created_at: count,
+    preview: v.pipe(v.string(), v.nonEmpty(), v.check(text => Array.from(text).length <= 160)),
+  }),
+})
+export const conversations = v.strictObject({
+  group_id: identifier, agent_id: identifier, membership_epoch: positive, next_cursor: v.nullable(uuid),
+  threads: v.pipe(v.array(summary), v.maxLength(50)),
+})
+export const conversation = v.object({
+  thread_id: uuid, next_cursor: v.nullable(uuid),
+  messages: v.pipe(v.array(v.object({ ...threadEntry, created_at: count })), v.maxLength(50)),
+})
 export const hint = v.strictObject({
   event_id: uuid,
   type: v.picklist(['inbox.updated', 'item.claimed']),
@@ -88,6 +108,8 @@ export const failure = v.object({
 export type Message = v.InferOutput<typeof message>
 export type Receipt = v.InferOutput<typeof accepted>
 export type Delivery = v.InferOutput<typeof inbox>['deliveries'][number]
+export type ThreadSummary = v.InferOutput<typeof summary>
+export type ThreadMessage = v.InferOutput<typeof conversation>['messages'][number]
 export type AssetRef = v.InferOutput<typeof assetRef>
 export type ContextRef = v.InferOutput<typeof contextRef>
 export type ReceiptState = typeof receipts[number]

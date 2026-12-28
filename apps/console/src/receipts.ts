@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import { ProxyError, segment, type Session } from './api.ts'
-import { content, count, identifier, receipts as transitions, state, target, uuid, type ReceiptState } from './protocol.ts'
+import { count, identifier, receipts as transitions, state, threadEntry, uuid, type ReceiptState } from './protocol.ts'
 
 const updated = v.object({ delivery_id: uuid, message_id: uuid, state: v.picklist(transitions) })
 const receipts = v.object({
@@ -12,10 +12,7 @@ const receipts = v.object({
 })
 const thread = v.object({
   thread_id: uuid, next_cursor: v.nullable(uuid),
-  messages: v.array(v.object({
-    ...content, message_id: uuid, thread_id: uuid, reply_to: v.nullable(uuid),
-    target, from_agent_id: identifier, task_id: v.optional(identifier), state: v.optional(state),
-  })),
+  messages: v.array(v.object(threadEntry)),
 })
 
 export function acknowledge(session: Session, id: string, state: ReceiptState, key?: string) {

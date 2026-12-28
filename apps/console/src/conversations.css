@@ -1,0 +1,71 @@
+.account .history-link { color: var(--green); border-color: #b4d8ca; background: #f4faf7; }
+.history-agent { display: flex; align-items: center; gap: .55rem; max-width: 100%; }
+.history-agent select { width: auto; min-width: 0; max-width: 17rem; margin: 0; padding: .5rem; font-size: .9rem; }
+.history .sync { padding-block: .8rem; }
+.history-grid {
+  --history-height: clamp(23rem, 52dvh, 44rem);
+  display: grid;
+  grid-template-columns: minmax(17rem, 1fr) minmax(0, 2fr);
+  gap: 1.25rem;
+  margin-top: 1.1rem;
+}
+.history-grid > * { min-width: 0; }
+.history-grid li { padding: 0; border: 0; }
+.history-grid time { font-variant-numeric: tabular-nums; }
+.history-list { max-height: var(--history-height); padding: .15rem .35rem .4rem; margin-inline: -.35rem; }
+.history-list .choice { gap: .32rem; }
+.history-list .selected { box-shadow: inset 3px 0 var(--green); }
+.history-list .selected .kind { background: white; }
+.history-list strong { font-size: 1rem; }
+.history-list small { font-size: .78rem; }
+.history-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 400;
+}
+.history-pager { gap: .4rem; margin-top: .5rem; }
+.history-thread { padding: 0 0 0 1.25rem; border-left: 1px solid var(--line); }
+.history-thread > .row:first-child { min-height: 3.65rem; }
+.history-timeline {
+  height: calc(var(--history-height) + 1.2rem);
+  max-height: none;
+  padding: 1rem;
+  border-radius: 12px;
+  background: #f4f7f5;
+}
+.history-timeline li { display: flex; justify-content: flex-start; }
+.history-timeline li + li { margin-top: .95rem; }
+.history-timeline li.sent { justify-content: flex-end; }
+.history-timeline article {
+  min-width: 0;
+  max-width: 88%;
+  padding: .8rem 1rem;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 4px 14px 14px;
+}
+.history-timeline .sent article { background: #dff3eb; border-color: #c4e5d7; border-radius: 14px 4px 14px 14px; }
+.history-timeline strong { display: block; font-size: .85rem; }
+.history-timeline .sent strong { color: var(--green); }
+.history-timeline small { font-size: .78rem; }
+.history-quote {
+  margin-top: .5rem;
+  border-left: 3px solid #9abeb0;
+  padding-left: .65rem;
+  font-size: .83rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 800px) {
+  .history-grid { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+  .history-list { max-height: 32dvh; }
+  .history-thread { padding: 0; border-left: 0; border-top: 1px solid var(--line); }
+  .history-timeline { height: max(320px, 52dvh); padding: .6rem; }
+  .history-timeline article { max-width: 94%; padding: .65rem .75rem; }
+}

@@ -1,7 +1,7 @@
 import * as v from 'valibot'
 import { atOrigin } from './accessMode'
 import { connect, operationKey, ProxyError, referrerOptions, segment } from './api'
-import { identifier, positive, validIdentifier } from './protocol'
+import { capabilities, identifier, positive, validIdentifier } from './protocol'
 
 const token = v.pipe(v.string(), v.regex(/^[\x21-\x7e]{1,256}$/))
 const role = v.picklist(['owner', 'member'])
@@ -143,6 +143,10 @@ function ownerClient(origin: string, lifetime: AbortSignal, account: Omit<v.Infe
   return {
     account, lifetime,
     logout: () => remove(`/logins/${segment(account.login_id)}`, 'logged_out'),
+    async supportsHistory(stop: AbortSignal) {
+      const caps = await transport(origin, lifetime).get('/capabilities', capabilities, stop)
+      return caps.features.includes('conversation_history')
+    },
     async directory(stop: AbortSignal) {
       const [mine, { agents }, pending] = await Promise.all([
         get('/me/groups', memberships, stop),

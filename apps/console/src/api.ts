@@ -43,7 +43,7 @@ export function segment(id: string) {
 }
 
 function uuidSegment(value: string) {
-  if (!v.is(wire.uuid, value)) throw new ProxyError('Invalid run ID or page cursor.', 400)
+  if (!v.is(wire.uuid, value)) throw new ProxyError('Invalid run ID, thread ID or page cursor.', 400)
   return value
 }
 
@@ -57,7 +57,7 @@ export type Session = Awaited<ReturnType<typeof connect>>
 export type Send = { key: string; message: wire.Message }
 export type Feature = 'receipts' | 'tasks' | 'knowledge' | 'contexts' | 'bootstrap' | 'library'
   | 'experts' | 'model_controls' | 'pinned_references' | 'audit' | 'claim'
-type ReadOnlyFeature = 'registry' | 'workflows'
+type ReadOnlyFeature = 'registry' | 'workflows' | 'conversation_history'
 export type Action<T> = {
   key: string
   execute: () => Promise<T>
@@ -174,7 +174,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
   async function observe<S extends v.GenericSchema>(
     feature: ReadOnlyFeature, suffix: string, schema: S, stop?: AbortSignal,
   ) {
-    const path = scoped(feature, feature + suffix)
+    const path = scoped(feature, (feature === 'conversation_history' ? 'threads' : feature) + suffix)
     const signal = stop && AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)])
     try {
       const data = await json(path, schema, { signal })
@@ -182,12 +182,19 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
       if (reflectsCredential(data)) throw new ProxyError('Unsafe proxy response. No data displayed.')
       return data
     } catch (error) {
-      // Don't echo even a provider's explanation into a metadata-only view.
+      // Keep errors independent of message bodies and provider responses.
       if (!(error instanceof ProxyError) || !error.status) throw error
       throw new ProxyError([403, 404, 410].includes(error.status)
         ? 'This view is no longer available to this agent.'
         : `The proxy returned HTTP ${error.status}.`, error.status)
     }
+  }
+
+  const myAgent = binding.agent_id
+  function addressed({ from_agent_id, target }: wire.ThreadSummary['latest'] | wire.ThreadMessage, task?: string | null) {
+    if (target.kind === 'group') return !task && target.id === groupId
+    if (target.kind === 'task') return target.id === task
+    return (from_agent_id === myAgent) !== (target.id === myAgent)
   }
 
   // Freeze the body and preconditions at the first intent. A lookup never replays the write.
@@ -239,6 +246,30 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
     },
     async query<S extends v.GenericSchema>(feature: Feature, path: string, schema: S, body: unknown) {
       return json(scoped(feature, path), schema, write(operationKey(), body))
+    },
+    async conversations(after?: string, stop?: AbortSignal) {
+      const page = await observe('conversation_history', after ? `?after=${uuidSegment(after)}` : '',
+        wire.conversations, stop)
+      const rows = page.threads
+      if (page.agent_id !== myAgent || page.group_id !== groupId || page.membership_epoch !== binding.membership_epoch ||
+          new Set(rows.map(t => t.thread_id)).size !== rows.length ||
+          (page.next_cursor && (page.next_cursor === after || page.next_cursor !== rows.at(-1)?.latest.message_id)) ||
+          rows.some(t => !addressed(t.latest, t.task_id) || (t.scope === 'task' && !t.task_id) ||
+            (t.scope === 'group' && t.task_id) || (t.latest.target.kind !== 'agent' && t.latest.target.kind !== t.scope))) {
+        throw new ProxyError('Conversation history does not match this session.')
+      }
+      return page
+    },
+    async conversation(id: string, after?: string, stop?: AbortSignal) {
+      const path = `/${uuidSegment(id)}/messages?order=desc${after ? `&after=${uuidSegment(after)}` : ''}`
+      const page = await observe('conversation_history', path, wire.conversation, stop)
+      const rows = page.messages
+      if (page.thread_id !== id || new Set(rows.map(m => m.message_id)).size !== rows.length ||
+          (page.next_cursor && (page.next_cursor === after || page.next_cursor !== rows.at(-1)?.message_id)) ||
+          rows.some(m => m.thread_id !== id || !addressed(m, m.task_id))) {
+        throw new ProxyError('Messages do not match this conversation.')
+      }
+      return { messages: rows.toReversed(), next_cursor: page.next_cursor }
     },
     async registry(filters: views.Filters = {}, after?: string, stop?: AbortSignal) {
       const { capability, kind } = filters

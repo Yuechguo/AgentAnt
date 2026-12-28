@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { explain, ProxyError, uncertain, type Action, type Session } from './api'
 
-export type Page = 'Mail' | 'Tasks & resume' | 'Context cards' | 'Evidence' | 'Sources'
+export type MailPage = 'Mail' | 'Conversations'
+export type Page = MailPage | 'Tasks & resume' | 'Context cards' | 'Evidence' | 'Sources'
   | 'Library' | 'Private model' | 'Session' | 'FDE support' | 'Workflows' | 'Registry'
 export type ResumeMail = { task: string; cursor?: string }
 
