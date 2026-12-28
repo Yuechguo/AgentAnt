@@ -103,12 +103,20 @@ fn private_roots(path: &Path) -> Result<Arc<[reqwest::Certificate]>> {
     Ok(roots.into())
 }
 
+/// Retained across the synchronous connector's new reactors. Neither an
+/// HTTP response nor a server selector can opt into intranet HTTP.
+#[derive(Clone)]
+enum Transport {
+    Standard,
+    PrivateCa(Arc<[reqwest::Certificate]>),
+    IntranetHttp,
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     origin: Url,
-    // Retain the exact trust decision across the synchronous connector's new reactors.
-    private_roots: Option<Arc<[reqwest::Certificate]>>,
+    transport: Transport,
     bearer: Option<HeaderValue>,
     // Set only on a private, one-request copy by the Owner endpoint allowlist.
     owner_proof: Option<HeaderValue>,
@@ -132,13 +140,27 @@ impl Client {
         };
         let pin = setting("AGENTANT_TRUSTED_ORIGIN")?;
         let selected = setting("AGENTANT_URL")?;
+        let ca = env::var_os("AGENTANT_CA_FILE");
+        let legacy = env::var_os("AGENTANT_TOKEN");
+        if let Some(http) = setting("AGENTANT_INTRANET_HTTP_ORIGIN")? {
+            if !ant_ports::is_intranet_http_origin(&http)
+                || pin.is_some()
+                || ca.is_some()
+                || legacy.is_some()
+                || selected.as_deref().is_some_and(|s| s != http)
+                || server.is_some_and(|s| s != http)
+            {
+                return Err(Error::InvalidInput(
+                    "use only AGENTANT_INTRANET_HTTP_ORIGIN=http://PRIVATE_IPV4:PORT (1024–65535), without TLS settings, a different server or a token",
+                ));
+            }
+            return Self::build(Self::parse_origin(&http)?, None, Transport::IntranetHttp);
+        }
         let url = server
             .or(selected.as_deref())
             .or(pin.as_deref())
             .unwrap_or(DEFAULT_URL);
         let origin = Self::parse_origin(url)?;
-        let ca = env::var_os("AGENTANT_CA_FILE");
-        let legacy = env::var_os("AGENTANT_TOKEN");
         if legacy.is_some() && (pin.is_some() || server.is_some()) {
             return Err(Error::InvalidInput(
                 "unset AGENTANT_TOKEN before selecting a server or trusted origin",
@@ -157,7 +179,11 @@ impl Client {
                 .as_deref()
                 .map(|p| private_roots(Path::new(p)))
                 .transpose()?;
-            return Self::build(origin, None, roots);
+            return Self::build(
+                origin,
+                None,
+                roots.map_or(Transport::Standard, Transport::PrivateCa),
+            );
         }
         if ca.is_some() || origin.scheme() != "http" {
             return Err(Error::InvalidInput(
@@ -167,12 +193,12 @@ impl Client {
         let token = legacy
             .map(|t| t.into_string().map_err(|_| Error::Authentication))
             .transpose()?;
-        Self::build(origin, token.as_deref(), None)
+        Self::build(origin, token.as_deref(), Transport::Standard)
     }
 
     /// Explicit application-supplied origin and credentials. Reads no environment.
     pub fn new(url: &str, token: Option<&str>) -> Result<Self> {
-        Self::build(Self::parse_origin(url)?, token, None)
+        Self::build(Self::parse_origin(url)?, token, Transport::Standard)
     }
 
     fn parse_origin(url: &str) -> Result<Url> {
@@ -201,18 +227,10 @@ impl Client {
     }
 
     fn new_transport(&self) -> Result<Self> {
-        Self::build(
-            self.origin.clone(),
-            self.token(),
-            self.private_roots.clone(),
-        )
+        Self::build(self.origin.clone(), self.token(), self.transport.clone())
     }
 
-    fn build(
-        origin: Url,
-        token: Option<&str>,
-        private_roots: Option<Arc<[reqwest::Certificate]>>,
-    ) -> Result<Self> {
+    fn build(origin: Url, token: Option<&str>, transport: Transport) -> Result<Self> {
         let mut http = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -222,25 +240,30 @@ impl Client {
         match (origin.scheme(), origin.host()) {
             ("https", Some(_)) => {
                 http = http.https_only(true);
-                if let Some(roots) = &private_roots {
+                if let Transport::PrivateCa(roots) = &transport {
                     http = http.tls_built_in_root_certs(false);
                     for root in roots.iter() {
                         http = http.add_root_certificate(root.clone());
                     }
                 }
             }
+            ("http", Some(Host::Ipv4(_))) if matches!(transport, Transport::IntranetHttp) => {}
             ("http", Some(Host::Ipv4(ip))) if ip.is_loopback() => {}
             ("http", Some(Host::Ipv6(ip))) if ip.is_loopback() => {}
             ("http", Some(Host::Domain("localhost"))) => {
                 // Do not trust external DNS or proxy settings for plaintext credentials.
                 http = http.resolve("localhost", SocketAddr::from(([127, 0, 0, 1], 80)));
             }
-            _ => return Err(Error::InvalidInput("expected HTTPS or loopback HTTP")),
+            _ => {
+                return Err(Error::InvalidInput(
+                    "expected HTTPS or loopback HTTP; select a private HTTP server with AGENTANT_INTRANET_HTTP_ORIGIN",
+                ));
+            }
         }
         Ok(Self {
             http: http.build()?,
             origin,
-            private_roots,
+            transport,
             bearer: token.map(bearer).transpose()?,
             owner_proof: None,
         })
@@ -253,6 +276,14 @@ impl Client {
 
     pub fn is_https(&self) -> bool {
         self.origin.scheme() == "https"
+    }
+
+    pub fn is_intranet_http(&self) -> bool {
+        matches!(self.transport, Transport::IntranetHttp)
+    }
+
+    pub fn supports_onboarding(&self) -> bool {
+        self.is_https() || self.is_intranet_http()
     }
 
     pub fn is_loopback(&self) -> bool {

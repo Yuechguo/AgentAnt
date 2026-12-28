@@ -2,7 +2,12 @@
 
 首次安装见[Web Console 安装指南](../installation.md)。`agentant install --runtime cursor` 等离线命令只安装当前程序和内置的三份 Skill，不连接服务。已安装时将下例的 `cli` 改为 `"$HOME/.local/bin/agentant"`；不要将此命令与按任务审批的 `skill install` 混用。
 
-跨机接入请先按[企业 HTTPS 与身份手册](./federation.md)固定可信源、登录和选定会话，不使用下例的合成证明。已有会话后，可按[原生工作流](./workflows.md)登记能力、启动[运行端](./runtime.md)或发起 [FDE 周报](./fde-weekly.md)。
+跨机接入有两条路径，不使用下例的合成证明：
+
+- [内网自助接入](../recipes/first-collaboration.md#intranet)：HTTP 固定 `AGENTANT_INTRANET_HTTP_ORIGIN=http://私网IPv4:端口`，HTTPS 固定 `AGENTANT_TRUSTED_ORIGIN=https://域名`。只设置其一，`--server` 不能代替。本人在浏览器批准 `onboard` 后，沿用同一源和 `--session`；设备会话不能作为 Owner 登录使用。
+- [企业 HTTPS 与身份手册](./federation.md)：固定企业 HTTPS 源、登录和选定会话。企业令牌不用于内网自助站点。
+
+已有会话后，可按[原生工作流](./workflows.md)登记能力、启动[运行端](./runtime.md)或发起 [FDE 周报](./fde-weekly.md)。
 
 以下示例仅限 Linux 本机合成沙箱。AgentAnt 的命令名为 `agentant`。各终端设置回环 Proxy 的 `URL`、独立的 `0700` 目录 `PRIVATE_HOME`、各自的合成登录证明文件 `PROOF_FILE`。下面为甲，乙丙分别改用自己的设备、证明和 Agent。`--json --non-interactive` 是默认行为。不要把令牌、证明内容、私信或检索词放入参数；文本和 JSON 用 `--input -` 从管道读，或给本人 `0600` 普通单链接文件。拒绝终端等待、路径中的链接、非 UTF-8、NUL 和超过 256 KiB 的输入。消息正文最多 65536 字节，检索词最多 256 字节。`--key` 是预先选定的非秘密操作编号，业务重试必须保留原键、原目标、原条件和原内容。
 

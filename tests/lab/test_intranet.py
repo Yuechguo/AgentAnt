@@ -1,4 +1,4 @@
-"""No live credentials or external services. Disposable PG16, real proxy and optional TLS gateway."""
+"""Disposable PG16, real proxy and loopback HTTP/TLS gateways. No external traffic."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
@@ -12,6 +12,7 @@ import time
 import unittest
 from uuid import uuid4
 
+from compose_smoke import get
 from sandbox import BIN, Lab
 from test_persistent import PersistentCluster
 
@@ -38,7 +39,8 @@ class Intranet(PersistentCluster, unittest.TestCase):
             conn = HTTPSConnection("localhost", self.port, context=self.tls, timeout=12)
         else:
             conn = HTTPConnection("127.0.0.1", self.port, timeout=12)
-            headers["X-AgentAnt-Ingress"] = "intranet"
+            if self.origin.startswith("https://"):  # Direct proxy tests simulate the TLS terminator.
+                headers["X-AgentAnt-Ingress"] = "intranet"
         if auth:
             headers["Authorization"] = "Bearer " + auth["token"]
         if data is not None:
@@ -102,11 +104,17 @@ class Intranet(PersistentCluster, unittest.TestCase):
         self.migrate("local", ok=False)
         self.migrate("enterprise", ok=False)
         self.migrate("intranet")
+        self.check_listener_grants(intranet=True)
         self.assertEqual(self.sql("SELECT has_table_privilege('ant_worker','intranet_passwords','SELECT')"), "f")
         self.assertEqual(self.sql("SELECT has_table_privilege('ant_proxy','login_proofs','SELECT')"), "f")
         self.assertEqual(self.sql("SELECT has_table_privilege('ant_proxy','intranet_passwords','UPDATE')"), "f")
+        http = {"AGENTANT_INTRANET_HTTP_ORIGIN": "http://10.1.2.3:8787"}
         for settings in ({}, {"AGENTANT_INTRANET_ORIGIN": "http://team.example.invalid"},
-                         {"AGENTANT_INTRANET_ORIGIN": self.origin, "AGENTANT_SSO_CONFIG": "unavailable"}):
+                         {"AGENTANT_INTRANET_ORIGIN": self.origin, "AGENTANT_SSO_CONFIG": "unavailable"},
+                         {"AGENTANT_INTRANET_HTTP_ORIGIN": "http://0.0.0.0:8787"},
+                         {"AGENTANT_INTRANET_HTTP_ORIGIN": "http://203.0.113.2:8787"},
+                         {**http, "AGENTANT_INTRANET_ORIGIN": self.origin},
+                         {**http, "AGENTANT_SSO_CONFIG": "unavailable"}):
             self.program(BIN / "ant-proxy", AGENTANT_DATABASE_URL=self.db_url(),
                          AGENTANT_BIND="127.0.0.1:0", ok=False, **settings)
         self.assertEqual(self.call("/access/config"), {"mode": "intranet", "origin": self.origin})
@@ -236,3 +244,120 @@ class Intranet(PersistentCluster, unittest.TestCase):
         self.call("/me/groups", auth=session, status=401)
         self.assertEqual(self.call(TEAM, auth=owner)["members"], [
             {"owner_id": "alice", "role": "owner", "agents": []}])
+
+    @unittest.skipUnless(shutil.which("nginx"), "real intranet HTTP gateway requires nginx")
+    def test_http_gateway_checks_private_host_port_and_origin(self):
+        # Use a private authority, but keep both ends of the socket on loopback.
+        ip = "10.9.8.7"
+        self.port = self.services(self.stack, intranet="http", http_ip=ip)
+        host = f"{ip}:{self.port}"
+        self.origin = f"http://{host}"
+        config = {"mode": "intranet", "origin": self.origin}
+        self.assertEqual(self.call("/access/config", extra={"Host": host, "X-AgentAnt-Ingress": "tls"}), config)
+        other_port = 8787 if self.port != 8787 else 8788
+        for extra in ({"Host": ip}, {"Host": f"{ip}:{other_port}"}, {"Host": f"10.9.8.6:{self.port}"},
+                      {"Origin": "null"}, {"Origin": f"https://{host}"}, {"Origin": "http://other.invalid"}):
+            self.assertIsNone(self.call("/access/config", status=404, extra={"Host": host, **extra}))
+        owner = self.account(extra={"Host": host})
+        self.call("/groups", {"group_id": GROUP}, owner, extra={"Host": host})
+        self.assertEqual(self.call("/me/groups", auth=owner, extra={"Host": host})["memberships"],
+                         [{"group_id": GROUP, "role": "owner"}])
+        # A CLI doesn't send Origin. Even static assets require the right authority.
+        self.assertEqual(get(self.port, "/console/", 404), b"")
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as conn:
+            conn.request("GET", "/ant/v1/access/config", headers={"Host": host})
+            with conn.getresponse() as reply:
+                self.assertEqual(reply.status, 200)
+                self.assertEqual(json.loads(reply.read()), config)
+
+    def tls_gateway(self, stack):
+        ca, key = self.root / "ca.pem", self.root / "ca.key"
+        csr = self.root / "server.csr"
+        ec = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes")
+        self.program("openssl", "req", *ec, "-x509", "-days", "1", "-subj", "/CN=Disposable CA",
+                     "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", key, "-out", ca)
+        ca.chmod(0o644)  # The CLI rejects a group-writable trust anchor even with umask 0002.
+        self.program("openssl", "req", *ec, "-new", "-subj", "/CN=localhost",
+                     "-addext", "subjectAltName=DNS:localhost", "-addext", "extendedKeyUsage=serverAuth",
+                     "-keyout", self.root / "server.key", "-out", csr)
+        self.program("openssl", "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", key,
+                     "-CAcreateserial", "-copy_extensions", "copy", "-days", "1",
+                     "-out", self.root / "fullchain.pem")
+        self.port = self.services(stack, intranet="https")
+        self.origin = f"https://localhost:{self.port}"
+        self.tls = ssl.create_default_context(cafile=ca)
+        return {"AGENTANT_TRUSTED_ORIGIN": self.origin, "AGENTANT_CA_FILE": str(ca)}
+
+    @unittest.skipUnless(shutil.which("nginx"), "real intranet gateways require nginx")
+    def test_two_cli_devices_over_http_then_reconnect_over_tls_with_same_data(self):
+        def cli(agent, *args, body="", ok=True):
+            home = self.root / agent
+            home.mkdir(mode=0o700, exist_ok=True)
+            output = self.program(BIN / "agentant", *args, HOME=str(home), body=body, ok=ok, **settings)
+            return json.loads(output) if ok else None
+
+        def authorize(owner, agent, action):
+            ticket = cli(agent, "onboard", "--agent", agent, "--group", GROUP, "--start-only")
+            self.assertEqual((ticket["status"], ticket["verification_uri"]), ("pending", self.origin + "/console/"))
+            self.preview(owner, ticket, action)
+            decision = self.decide(owner, ticket, action)
+            if action == "request":
+                self.assertEqual(decision["status"], "waiting_for_group")
+                request, = self.call(TEAM, auth=alice)["requests"]
+                self.assertEqual(request["agent_id"], agent)
+                self.call(TEAM + "/review", {"request_id": request["request_id"], "approve": True}, alice)
+            else:
+                self.assertEqual(decision["status"], "approved")
+            device = cli(agent, "onboard", "--resume", ticket["user_code"])
+            self.assertNotIn("token", device)
+            self.assertEqual((device["status"], device["agent_id"], device["group_id"]), ("ready", agent, GROUP))
+            sid = device["session_id"]
+            self.assertEqual(cli(agent, "--session", sid, "doctor")["subscription"], "connected")
+            return sid
+
+        with ExitStack() as http:
+            self.port = self.services(http, intranet="http")
+            self.origin = f"http://127.0.0.1:{self.port}"
+            settings = {"AGENTANT_INTRANET_HTTP_ORIGIN": self.origin}
+            self.assertEqual(self.call("/access/config"), {"mode": "intranet", "origin": self.origin})
+            get(self.port, "/", 307)
+            for path in ("/console/", "/console/install/", "/console/install/release.json"):
+                self.assertTrue(get(self.port, path))
+            for path in ("/readyz", "/healthz", "/ingest/v1/", "/model/v1/", "/ant/v1/groups/g/models"):
+                get(self.port, path, 404)
+            alice, bob = self.account(), self.account("bob")
+            self.call("/groups", {"group_id": GROUP}, alice)
+            a = authorize(alice, "alpha", "bind")
+            b = authorize(bob, "beta", "request")
+            # The loopback sandbox cannot pick up a device from the HTTP intranet store.
+            self.program(BIN / "agentant", "--session", a, "whoami", HOME=str(self.root / "alpha"),
+                         AGENTANT_URL=self.origin, ok=False)
+            sent = cli("alpha", "--session", a, "ask", "beta", "--input", "-", "--key", "ping-01", body="ping")
+            delivery, = cli("beta", "--session", b, "pending")["deliveries"]
+            self.assertEqual(delivery["message_id"], sent["message_id"])
+            policy = {"session_id": b, "from_agent_id": "alpha",
+                      "request": "ping", "answer": "pong", "max_replies_per_hour": 3}
+            self.call("/me/listeners", policy, alice, status=409)  # Group owner cannot grant for Bob.
+            self.call("/me/listeners", {**policy, "from_agent_id": "beta"}, bob, status=409)
+            rule = self.call("/me/listeners", policy, bob)
+            self.call("/me/listeners", {**policy, "answer": "other"}, bob, status=409)
+            self.assertEqual(cli("beta", "--session", b, "online", "--approved", "--once")["answered"], 1)
+            answer, = cli("alpha", "--session", a, "pending")["deliveries"]
+            self.assertEqual((answer["body"], answer["reply_to"], answer["thread_id"]),
+                             ("pong", sent["message_id"], sent["thread_id"]))
+            self.call("/me/listeners/" + rule["approval_id"], auth=alice, method="DELETE", status=404)
+            self.call("/me/listeners/" + rule["approval_id"], auth=bob, method="DELETE")
+            cli("beta", "--session", b, "online", "--approved", "--once", ok=False)
+            self.assertEqual(cli("beta", "--session", b, "logout")["status"], "disconnected")
+            self.call("/me/listeners", policy, bob, status=409)
+
+        # Reuse the database, not the CLI credentials. Reauthorize the same binding on TLS.
+        self.migrate("intranet")
+        settings = self.tls_gateway(self.stack)
+        self.assertEqual(self.call("/access/config"), {"mode": "intranet", "origin": self.origin})
+        alice = self.account(register=False)
+        self.assertEqual(len(self.call(TEAM, auth=alice)["members"]), 2)
+        cli("alpha", "--session", a, "whoami", ok=False)
+        new = authorize(alice, "alpha", "connect")
+        self.assertNotEqual(new, a)
+        self.assertEqual(cli("alpha", "--session", new, "pending")["deliveries"], [answer])

@@ -6,7 +6,7 @@
 
 打开 Web Console，点击右上角 **Install CLI & skills**。登录前后都可打开，不会切换工作区或清空草稿。
 
-1. **发给同事**：点「复制页面链接」。对方打开后选择运行环境，点「复制给 Agent」，把整段话发给有终端权限的 Agent。也可以把链接和一句“请按这个页面为我安装 AgentAnt”一起发给 Agent。
+1. **发给同事**：点「复制页面链接」。对方打开后选择运行环境，点「复制给 Agent」，把整段话发给有终端权限的 Agent。浏览器不能写剪贴板时，手动复制选中的文字。也可以把链接和一句“请按这个页面为我安装 AgentAnt”一起发给 Agent。
 2. **直接给自己的 Agent**：点「复制给 Agent」。这段话还包含当前版本、架构和客户端 SHA-256，适合在更新发布期间固定版本。若对方的清单已变，请重新核对版本，不要跳过校验。
 3. **安装后**：核对 `~/.local/bin/agentant --version` 和安装回执。如果运行时没有热加载 Skill，重开 Agent。示例：“使用 agentant 帮我检查连接，只报告当前身份和待办数量。”
 
@@ -36,12 +36,17 @@ bin/agentant install --runtime cursor
 
 ## 登录独立于安装
 
-静态下载站点可以部署在 HTTPS 上，**不能**因此将它当作远程 `AGENTANT_URL`。本机容器部署使用 [Compose 登录步骤](../deploy/docker.md)；获准的跨机试点另按[企业身份手册](./decisions/federation.md)设置可信源并登录。以下命令只适用于[一次性沙箱](./development.md)打印的临时目录，凭据随本轮销毁，完整流程见[登录与组队](./decisions/cli-identity.md)：
+**团队内网**：从部署人提供的入口打开，例如 `http://192.168.10.25:8787/console/install/` 或 `https://agentant.example.internal/console/install/`。先核对站点和[构建摘要](../deploy/intranet.md#http)。同源 `/ant/v1/access/config` 返回 `mode=intranet` 且 `origin` 与地址栏一致时，页面可勾选「安装后申请加入协作组」。填 Agent、组和设备 ID 后重新复制指令。只安装时不勾选。
+
+接入命令会按协议固定 `AGENTANT_INTRANET_HTTP_ORIGIN`（HTTP）或 `AGENTANT_TRUSTED_ORIGIN`（HTTPS），不会根据服务器响应切换目标。收到 `user_code` 后由本人在同站 `/console/` 注册或登录并批准。CLI 返回 `ready` 才能用 `--session`，详见[双人接入与首封信](./recipes/first-collaboration.md#intranet)。更换协议或地址需重新授权，不必为每个会话重装。旧版 CLI 不识别内网 HTTP 时，按上方冲突处理流程升级。
+
+**其他入口**：静态 HTTPS 下载站点不能自动当作协作服务。本机容器部署使用 [Compose 登录步骤](../deploy/docker.md)；企业 SSO 按[企业身份手册](./decisions/federation.md)设置可信源并登录。以下命令只适用于[一次性沙箱](./development.md)打印的临时目录，凭据随本轮销毁，完整流程见[登录与组队](./decisions/cli-identity.md)：
 
 ```bash
 LAB=/tmp/ant-lab-替换为本轮目录
 cli="$HOME/.local/bin/agentant"
-aa() { env -u AGENTANT_TOKEN HOME="$LAB" "$cli" --server http://127.0.0.1:8787 "$@"; }
+aa() { env -u AGENTANT_TOKEN -u AGENTANT_INTRANET_HTTP_ORIGIN -u AGENTANT_TRUSTED_ORIGIN -u AGENTANT_CA_FILE \
+  HOME="$LAB" "$cli" --server http://127.0.0.1:8787 "$@"; }
 aa capabilities
 aa login --device desk-a --proof-file "$LAB/user-a"
 aa --owner user-a --device desk-a init --agent route-a --group pd-routing
@@ -53,6 +58,8 @@ aa --session "$SID" doctor
 `user-a` 是合成登录证明，不是网页会话或 Owner 令牌。不要把证明内容发给 Agent。`SID` 是会话选择器，不是令牌。示例用临时 HOME，后续测试也应通过同一个 `aa` 函数选用这份临时配置。多个 Agent 可以共用 CLI，但要按本人、设备、Agent 和组选择独立会话；同一系统账号不是人员隔离边界。`init` 不自动注册、加组或代签。详见[会话选择与恢复](./decisions/cli.md)。
 
 ## 管理员：如何发布安装页
+
+使用[内网 Compose](../deploy/intranet.md)时，安装页、CLI 和 Skill 随服务一起构建发布。以下步骤适用于另行构建或分发静态资源：
 
 1. 在目标架构的受信任 Linux 构建机、干净的仓库检出中，按[开发环境要求](./development.md)执行 `make console-build`。这是完整构建入口；单独运行 Vite 只生成页面，不发布客户端。构建会打印客户端版本、架构和 SHA-256，一次发布对应一种架构（`x86_64` 或 `aarch64`）。
 2. 将 `apps/console/dist/` 整体映射到可信站点的 `/console/`，保留目录结构和尾斜线索引。若工作区有统一登录，在允许分发的网络范围内仅对 `/console/install/` 下的静态文件及该页引用的 `/console/assets/` 资源允许无凭据 GET。不需要放开 API、数据库、站点采集端或沙箱监听地址。

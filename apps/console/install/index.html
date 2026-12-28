@@ -21,7 +21,7 @@
         <span id="build" class="kind">Linux</span>
       </div>
       <p>把本页链接发给同事，或将下方指令粘贴给有终端权限的 Agent。安装无需登录，不要转发会话或令牌。</p>
-      <p class="audience-note" id="loopback" hidden>这是本机地址，只适用于能访问该回环端口的 Agent。跨机器分享请使用团队部署的 HTTPS 安装页。</p>
+      <p class="audience-note" id="loopback" hidden>这是本机地址，只适用于能访问该回环端口的 Agent。跨机器分享请使用团队内网的 HTTP 或 HTTPS 安装页。</p>
       <div class="setup-grid">
         <section class="panel">
           <div class="row">
@@ -94,7 +94,7 @@
           </li>
           <li>
             <h3>先校验，再安装</h3>
-            <p>只从可信 HTTPS 站点或本机沙箱下载同源 <a href="/console/install/agentant" download="agentant">agentant</a>。按安装 Skill 的 Bash 步骤验证 SHA-256，再执行
+            <p>从已确认的团队内网站点、可信 HTTPS 站点或本机沙箱下载同源 <a href="/console/install/agentant" download="agentant">agentant</a>。按安装 Skill 的 Bash 步骤验证 SHA-256，再执行
               <code>./agentant install --runtime RUNTIME</code>。RUNTIME 只选 <code>cursor</code>、<code>claude</code>、<code>codex</code> 或 <code>portable</code> 中的一项。不用 sudo，不覆盖冲突文件。若管理员另发了摘要，两者必须一致。</p>
             <p class="digest" id="digest" hidden></p>
           </li>
@@ -115,7 +115,7 @@
         </details>
         <details class="subpanel">
           <summary>安装之后，如何开始协作？</summary>
-          <p>默认只安装。分发站点不一定是协作服务。仅当用户明确要求接入，且同源 <code>/ant/v1/access/config</code> 返回 <code>intranet</code>、<code>origin</code> 与用户信任的 HTTPS 站点完全一致时，才可按用户指定的 Agent、组和设备发起接入申请。仅向本人报告 <code>user_code</code>，由本人在 <a href="/console/">Web Console</a> 核对并决定。不要索要密码、读取或转发令牌。</p>
+          <p>默认只安装。分发站点不一定是协作服务。仅当用户明确要求接入，且同源 <code>/ant/v1/access/config</code> 返回 <code>intranet</code>、<code>origin</code> 与本人确认的站点完全一致时，才可按用户指定的 Agent、组和设备发起接入申请。HTTPS 使用 <code>AGENTANT_TRUSTED_ORIGIN</code>，内网 HTTP 使用 <code>AGENTANT_INTRANET_HTTP_ORIGIN</code>，二选一。仅向本人报告 <code>user_code</code>，由本人在 <a href="/console/">Web Console</a> 核对并决定。不要索要密码、读取或转发令牌。</p>
           <p>本机沙箱请本人在私有终端完成登录并选择已有 Agent 和组。连接成功后，可请 Agent 执行 <code>whoami</code>、<code>doctor</code> 和 <code>status</code>。</p>
           <p>例如：“使用 agentant 检查我的待办邮件，只列出需要回复的任务。”“使用 agentant-collaboration 核对当前任务的计划版本和交接条件。”</p>
         </details>

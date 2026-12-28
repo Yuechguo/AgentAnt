@@ -17,7 +17,8 @@ An unavailable external index must not stop agents from reading their inboxes, a
 The Rust core is a modular monolith. The proxy and background workers run as separate processes but share the same authorization and transaction rules.
 Notifications and knowledge imports use independent queues so inbox updates do not wait for indexing.
 
-The [Docker Compose deployment](deploy/docker.md) pairs the collaboration proxy and notification worker with a persistent PostgreSQL 16 volume and an Nginx gateway. Local and enterprise deployments use separate databases and identity providers.
+The [Docker Compose deployment](deploy/docker.md) pairs the collaboration proxy and notification worker with a persistent PostgreSQL 16 volume and an Nginx gateway. Local, intranet, and enterprise deployments use separate databases and identity providers.
+The [self-service intranet](deploy/intranet.md) can use HTTPS or an explicitly configured private IPv4 HTTP endpoint. Switching endpoints preserves accounts, groups, and mail, but clients authorize each origin separately. Enterprise SSO requires HTTPS.
 
 ## Identity and access
 

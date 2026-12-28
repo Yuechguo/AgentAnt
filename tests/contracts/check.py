@@ -77,6 +77,9 @@ INTRANET = {
     ("post", "/ant/v1/access/decide"): ("access_decide", "ownerBearer", "201"),
     ("post", "/ant/v1/access/disconnect"): ("access_disconnect", "syntheticBearer", "200"),
     ("get", "/ant/v1/me/devices"): ("my_devices", "ownerBearer", "200"),
+    ("post", "/ant/v1/me/listeners"): ("allow_listener", "ownerBearer", "201"),
+    ("delete", "/ant/v1/me/listeners/{id}"): ("stop_listener", "ownerBearer", "200"),
+    ("get", "/ant/v1/me/listener"): ("listener_policy", "syntheticBearer", "200"),
     ("get", "/ant/v1/me/team/{g}"): ("team", "ownerBearer", "200"),
     ("post", "/ant/v1/me/team/{g}/apply"): ("team_apply", "ownerBearer", "201"),
     ("post", "/ant/v1/me/team/{g}/review"): ("team_review", "ownerBearer", "201"),
@@ -102,7 +105,7 @@ MIGRATIONS = (
     "0007_tasks", "0008_receipts", "0009_contexts", "0010_experts", "0011_library", "0012_models",
     "0013_references", "0014_limits", "0015_follow", "0016_answer_evidence",
     "0017_notifications", "0018_registry", "0019_workflows", "0020_federation",
-    "0021_team_portal", "0022_intranet",
+    "0021_team_portal", "0022_intranet", "0023_listener_login",
 )
 
 # Production edges only. A new workspace member requires an explicit decision
@@ -412,7 +415,7 @@ def check_public(doc, ops):
                         and param["name"] == "Idempotency-Key"), f"Extra intranet parameter: {name}")
             if param["in"] == "path":
                 if name in LEGACY or route in INTRANET or param["name"] in {"g", "t", "agent"}:
-                    kind = "UUID" if name in {"logout", "revoke_session", "revoke_group_grant"} else "Identifier"
+                    kind = "UUID" if name in {"logout", "revoke_session", "revoke_group_grant", "stop_listener"} else "Identifier"
                     require(param["schema"] == {"$ref": f"#/components/schemas/{kind}"}, f"Wrong path ID: {name}")
                 else:
                     wire = validator(doc, param["schema"])
@@ -521,9 +524,14 @@ def check_intranet(doc):
 
     config = {"mode": "intranet", "origin": "https://ant.example.invalid:8443"}
     exchange("access_config", None, config, {"mode": "local"}, {"mode": "enterprise"})
-    for origin in ("http://ant", "https://", "https://user@ant", "https://ant/path", "https://ant?q",
+    for origin in ("http://10.0.1.4:8787", "http://172.16.0.1:1024", "http://192.168.0.10:65535",
+                   "http://127.0.0.1:9999"):
+        exchange("access_config", None, {**config, "origin": origin})
+    for origin in ("http://ant", "http://0.0.0.0:8787", "http://10.0.1.4:80", "http://10.0.0.1:65536",
+                   "http://172.32.0.1:8787", "http://192.168.0.300:8787", "http://10.0.0.1:8787/",
+                   "http://example.com:8787", "https://", "https://user@ant", "https://ant/path", "https://ant?q",
                    "https://ant#fragment", "https://ant/", "https://ANT", "https://ant:443"):
-        require(not replies["access_config"].is_valid({**config, "origin": origin}), "Not a canonical HTTPS origin")
+        require(not replies["access_config"].is_valid({**config, "origin": origin}), "Invalid intranet origin")
     for mode in ("local", "enterprise", "other"):
         require(not replies["access_config"].is_valid({**config, "mode": mode}), "Unexpected origin disclosure")
 
@@ -582,6 +590,18 @@ def check_intranet(doc):
     for change in ({"session_id": "not-a-uuid"}, {"expires_at": -1}, {"login_id": login["login_id"]}):
         require(not replies["my_devices"].is_valid({"devices": [{**active, **change}]}), "Invalid device list")
     exchange("access_disconnect", {}, {"status": "disconnected"})
+    approval = {"approval_id": sample("error")["request_id"]}
+    limits = {"max_replies_per_hour": 6}
+    rule = {"from_agent_id": "colleague", "request": "hello", "answer": "online"}
+    allow = {**rule, **limits, "session_id": active["session_id"]}
+    exchange("allow_listener", allow, {"status": "approved", **approval})
+    exchange("listener_policy", None, {**limits, "rules": [rule], "workspace_id": "intranet",
+             "owner_id": "user-b", "membership_epoch": 1, "agent_id": device["agent_id"], "group_id": device["group_id"]})
+    exchange("stop_listener", None, {"status": "notify_only"})
+    summary = {**approval, **limits, "from_agent_id": rule["from_agent_id"]}
+    exchange("my_devices", None, {"devices": [{**active, "listener": summary}]})
+    for change in ({"max_replies_per_hour": 101}, {"answer": ""}, {"request": "  "}, {"from_agent_id": ".."}):
+        require(not requests["allow_listener"].is_valid({**allow, **change}), "Invalid listener approval")
 
     agent = {"agent_id": device["agent_id"]}
     request = {"request_id": sample("error")["request_id"]}
@@ -887,6 +907,10 @@ def check_migration(name, folder):
                 for direction in ("up", "down"))
     added = Counter(re.findall(r"\b(?:create|add)\s+(table|view|column)\s+(\w+)", up))
     dropped = Counter(re.findall(r"\bdrop\s+(column)\s+(\w+)", down))
+    # An in-place function fix keeps its ACL; undo must replace the same signature.
+    for sql, changes in ((up, added), (down, dropped)):
+        for signature in re.findall(r"\bcreate\s+or\s+replace\s+function\s+(\w+\s*\([^()]*\))", sql):
+            changes[("function", " ".join(signature.split()))] += 1
     # One DROP TABLE/VIEW can name several objects, including across newlines.
     for kind, names in re.findall(r"\bdrop\s+(table|view)\s+([^;]+);", down):
         dropped.update((kind, part.strip()) for part in names.split(","))

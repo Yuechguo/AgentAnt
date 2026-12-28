@@ -64,7 +64,10 @@ impl Enrollment {
 
     pub fn valid(&self, origin: &str, device_code: &str) -> bool {
         self.origin == origin
-            && origin.starts_with("https://")
+            && (origin.starts_with("https://")
+                || origin
+                    .strip_suffix('/')
+                    .is_some_and(ant_ports::is_intranet_http_origin))
             && valid_id(&self.device_id)
             && valid_id(&self.agent_id)
             && valid_id(&self.group_id)
@@ -206,9 +209,9 @@ impl Client {
     /// Restricted to the enrolled session. Do not forward the rule to logs,
     /// the mailbox sender, an external handler or a model.
     pub async fn approved_listener(&self) -> Result<serde_json::Value> {
-        if !self.is_https() || self.owner_proof.is_some() {
+        if !self.supports_onboarding() || self.owner_proof.is_some() {
             return Err(Error::InvalidInput(
-                "online --approved requires an HTTPS Agent session",
+                "online --approved requires a pinned intranet Agent session",
             ));
         }
         let request = self.request(reqwest::Method::GET, &["me", "listener"])?;
@@ -220,9 +223,9 @@ impl Client {
     }
 
     pub async fn device_access(&self) -> Result<DeviceAccess<'_>> {
-        if !self.is_https() || self.bearer.is_some() || self.owner_proof.is_some() {
+        if !self.supports_onboarding() || self.bearer.is_some() || self.owner_proof.is_some() {
             return Err(Error::InvalidInput(
-                "onboard requires a trusted, anonymous HTTPS client",
+                "onboard requires a pinned, anonymous intranet client",
             ));
         }
         let req = self.http.get(self.endpoint(&["access", "config"])?);
@@ -309,7 +312,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn approval_is_anonymous_https_and_never_follows_a_discovered_origin() {
+    async fn approval_requires_an_explicit_origin_and_never_follows_a_discovered_origin() {
         for client in [
             Client::new("http://127.0.0.1:1", None).unwrap(),
             Client::new(ORIGIN, Some("private-owner")).unwrap(),

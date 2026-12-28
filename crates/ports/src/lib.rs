@@ -5,9 +5,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+mod intranet;
 mod knowledge;
 mod optional;
 
+pub use intranet::is_intranet_http_origin;
 pub use knowledge::*;
 pub use optional::*;
 

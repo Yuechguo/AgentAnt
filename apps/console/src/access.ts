@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import { atOrigin } from './accessMode'
-import { connect, ProxyError, segment } from './api'
+import { connect, operationKey, ProxyError, referrerOptions, segment } from './api'
 import { identifier, positive, validIdentifier } from './protocol'
 
 const token = v.pipe(v.string(), v.regex(/^[\x21-\x7e]{1,256}$/))
@@ -80,7 +80,7 @@ function transport(origin: string, lifetime: AbortSignal, auth?: Auth) {
     if (stop) signals.push(stop)
     const signal = AbortSignal.any(signals)
     signal.throwIfAborted()
-    if (!atOrigin(origin)) throw new ProxyError('Use the configured HTTPS console.', 403)
+    if (!atOrigin(origin)) throw new ProxyError('Use the configured intranet console.', 403)
     const headers = new Headers({ Accept: 'application/json' })
     if (auth) {
       if (expired(auth.expires_at)) {
@@ -91,11 +91,11 @@ function transport(origin: string, lifetime: AbortSignal, auth?: Auth) {
     }
     if (method !== 'GET') {
       headers.set('Content-Type', 'application/json')
-      headers.set('Idempotency-Key', crypto.randomUUID())
+      headers.set('Idempotency-Key', operationKey())
     }
     const response = await fetch(`/ant/v1${path}`, {
       method, headers, body: JSON.stringify(body), signal, mode: 'same-origin',
-      credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+      credentials: 'omit', redirect: 'error', cache: 'no-store', ...referrerOptions(method),
     })
     signal.throwIfAborted()
     if (!response.ok) {

@@ -19,10 +19,11 @@ class IntranetContract(unittest.TestCase):
         public = {("get", "/ant/v1/access/config"), ("post", "/ant/v1/access/register"),
                   ("post", "/ant/v1/access/login"), ("post", "/ant/v1/access/devices"),
                   ("post", "/ant/v1/access/poll")}
-        agent = {("post", "/ant/v1/access/disconnect"), ("post", "/ant/v1/me/group-creations")}
+        agent = {("post", "/ant/v1/access/disconnect"), ("post", "/ant/v1/me/group-creations"),
+                 ("get", "/ant/v1/me/listener")}
         routes = {(verb, path): op for path, methods in self.part["paths"].items() for verb, op in methods.items()}
         self.assertTrue(public | agent <= routes.keys())
-        self.assertEqual(len(routes.keys() - public - agent), 10)
+        self.assertEqual(len(routes.keys() - public - agent), 12)
         for route, op in routes.items():
             scheme = "syntheticBearer" if route in agent else "ownerBearer"
             self.assertEqual(op["security"], [] if route in public else [{scheme: []}], route)

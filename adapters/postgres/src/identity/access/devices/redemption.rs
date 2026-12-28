@@ -26,7 +26,7 @@ pub enum Poll {
     Denied,
     Ready {
         #[serde(flatten)]
-        session: DeviceSession,
+        session: Box<DeviceSession>,
         workspace_id: String,
         owner_id: String,
         login_id: Uuid,
@@ -157,7 +157,7 @@ impl Approval {
             "authorization_id":self.authorization_id,"membership_epoch":epoch,"session":session,
         })).await?;
         Ok(Poll::Ready {
-            session,
+            session: Box::new(session),
             workspace_id: actor.workspace_id,
             owner_id: actor.owner_id,
             login_id,

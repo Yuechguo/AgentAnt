@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import platform
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -26,6 +28,32 @@ class Install(unittest.TestCase):
         self.assertNotIn("must-not-be-read", result.stdout + result.stderr)
         self.assertFalse((self.home / ".agentant").exists())
         return json.loads(result.stderr if status else result.stdout)
+
+    def test_install_skill_only_downloads_directly_from_canonical_private_http_origins(self):
+        text = (ROOT / "skills/agentant-install/SKILL.md").read_text()
+        recipe, = re.findall(r"```bash\n(.*?)\n```", text, re.S)
+        # Replace curl, not the address check. No machine is contacted.
+        script = "curl() { printf '%s\\n' \"$@\" >&2; return 1; }\n" + recipe
+
+        def download(host):
+            env = {**self.env, "origin": "http://" + host, "runtime": "cursor",
+                   "arch": platform.machine(), "sha256": "0" * 64}
+            return subprocess.run(["bash", "--noprofile", "--norc", "-c", script], cwd=self.home,
+                                  env=env, capture_output=True, text=True, timeout=10)
+
+        for host in ("10.0.1.2:8787", "172.16.20.2:1024", "172.31.0.8:65535", "192.168.4.2:9090"):
+            result = download(host)
+            args = result.stderr.splitlines()
+            self.assertEqual(result.returncode, 1, host)
+            self.assertEqual(args[:3], ["-q", "--noproxy", "*"])
+            self.assertEqual(args[-1], f"http://{host}/console/install/agentant")
+            self.assertFalse({"-L", "--location"}.intersection(args))
+        for host in ("example.org:8787", "10.01.2.3:8787", "10.0.256.1:9000", "172.32.1.2:8787",
+                     "192.168.0.2:9090/", "192.168.0.2:09090", "10.1.2.3:1023", "10.1.2.3:65536",
+                     "203.0.113.2:8787", "0.0.0.0:8787", "user@10.0.0.1:8787"):
+            result = download(host)
+            self.assertEqual((result.returncode, result.stderr), (2, ""), host)
+        self.assertFalse(list(self.home.iterdir()))
 
     def test_one_cli_and_exactly_three_bundled_skills_per_selected_runtime(self):
         skills = {"agentant-install", "agentant", "agentant-collaboration"}

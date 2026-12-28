@@ -1,12 +1,37 @@
-# AgentAnt · 内网 HTTPS 自助注册
+# AgentAnt · 跨机内网部署（HTTP 或 HTTPS）
 
-适用于**允许网段内的人员自行注册**、没有企业 SSO 的团队。一个固定 HTTPS 站点同时提供工作台、CLI 与 Skill 下载、设备授权和协作 API。用户名由本人注册，不代表经过企业核验的身份。需要企业身份映射时使用[企业入口](docker.md#enterprise)，不要将本机模式或实验沙箱转发到内网。
+团队只部署一套服务。启动时选择 **HTTP 私网 IP** 或 **HTTPS 域名**，同一站点提供工作台、CLI 和 Skill 下载、注册登录、设备审批、群组管理和消息收发。同事在各自的机器接入，不需要 Docker 权限。可以直接转发[首次协作步骤](../docs/recipes/first-collaboration.md#intranet)。
 
-[内网覆盖文件](compose/intranet.yml) 使用独立项目 `agentant-intranet`、数据库卷和 socket 卷。**首次部署必须使用空库**，不预置人员、组、Agent 或密码。`ant-migrate` 记录 `intranet` 模式，拒绝接管本机、企业或未标记的已有数据库。不要改库标记、复用其他项目的卷、覆盖项目名（`-p`、`COMPOSE_PROJECT_NAME`）或叠加企业覆盖文件。
+按 [Docker 部署要求](docker.md) 准备 Linux 主机和 Compose v2.24.4+。在仓库根目录执行下列命令，**每次只选一个覆盖文件**。两个入口共用 `agentant-intranet` 项目、`pgdata` 和 `pgsocket` 卷。首次使用空库，不预置人员、组、Agent 或密码。`ant-migrate` 记录 `intranet` 模式，拒绝接管本机、企业或未标记的已有数据库。不要改库标记、复用其他项目的卷、指定 `-p` 或设置 `COMPOSE_PROJECT_NAME`。
 
-## 准备域名、证书和网段
+允许访问该站点的人员可以自行注册。用户名由本人选择，不代表企业身份。需要企业 IdP 的团队使用[企业 HTTPS 入口](docker.md#enterprise)。不要把本机默认服务直接转发到内网。
 
-按 [Docker 部署要求](docker.md) 准备 Linux 主机和 Compose v2.24.4+。先限制网络访问，再启动服务：
+<a id="http"></a>
+## 方式一：HTTP，使用内网 IP
+
+无需域名、证书或 SSO。将 `192.168.10.25` 换成**部署机实际持有、同事可达的私网 IPv4**。先在宿主机防火墙和 Docker 转发链只放行团队的客户端网段，再启动：
+
+```bash
+export AGENTANT_HTTP_IP=192.168.10.25
+export AGENTANT_PORT=8787
+intranet() { docker compose -f docker-compose.yml -f deploy/compose/intranet-http.yml "$@"; }
+intranet config --quiet
+intranet up -d --build --wait
+intranet ps -a
+intranet exec -T gateway nginx -t -e stderr
+site="http://${AGENTANT_HTTP_IP}:${AGENTANT_PORT}"
+```
+
+打开 `http://192.168.10.25:8787/console/`，把 `http://192.168.10.25:8787/console/install/` 发给同事。安装页自动生成匹配该地址的接入命令。手动调用 CLI 时，在 Agent 的执行环境固定 `export AGENTANT_INTRANET_HTTP_ORIGIN=http://192.168.10.25:8787`，所有命令沿用该值，不要加尾斜线或 `/console/`。单独指定 `--server` 或 `AGENTANT_URL` 不会开启跨机 HTTP。
+
+- [HTTP 覆盖文件](compose/intranet-http.yml)只把该地址的端口映射到 Nginx `8080`。`AGENTANT_PORT` 默认 `8787`，取值 `1024–65535`。私网地址范围为 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`。`127.0.0.1` 只能本机用；不接受 `0.0.0.0`、域名或公网地址。不要用非标准 IP 或带前导零的端口。
+- [HTTP 网关](compose/intranet-http.conf)按 TCP 对端地址放行上述私网和回环，拒绝其他来源。Proxy 核对 `Host`（含端口）以及浏览器的 `Origin`。若主机前有 NAT 或代理，必须在能看到真实来源的位置实施网段限制。避免将内网地址交给外部 HTTP 代理。
+- **HTTP 不加密，也不能验证服务器身份。** 密码、会话、消息和下载内容可能被链路上的设备读取或修改。仅在团队可控的网络内开放，使用独立密码；网络不可控时选 HTTPS。通过受信渠道向同事确认地址和 `intranet exec -T proxy sha256sum /usr/local/bin/agentant` 的结果；同站 `release.json` 不能独立证明来源。
+
+<a id="https"></a>
+## 方式二：HTTPS，使用内网域名
+
+使用 [HTTPS 覆盖文件](compose/intranet.yml)。先限制网络访问，再启动服务：
 
 1. 为此服务分配专用内网 DNS 名，解析到获准的主机 IPv4 地址。只向批准的客户端网段放行该地址的 TCP 443，检查实际 Docker 转发规则。不要绑定 `0.0.0.0`，不要开放 HTTP、后端或数据库端口。
 2. 在仓库外创建独立的私有目录，例如 `/etc/agentant/intranet`。将覆盖该 DNS 名的完整证书链、对应私钥分别放在其下的 `tls/fullchain.pem`、`tls/server.key`。让浏览器和 Agent 运行环境信任签发 CA。仅管理员可写，容器中的 Nginx（UID/GID `101:101`）需有目录遍历和文件读取权限。私钥、密码和令牌不得放入仓库、环境文件、命令行或构建参数。
@@ -14,9 +39,7 @@
    - 将**所有** `agentant.example.internal` 换成同一个小写 DNS 名，保留显式 Host 规则中的 `:443`。保持两处 `listen 8443` 和容器证书目录 `/etc/agentant/tls` 不变。
    - 将 `allow 192.0.2.0/24;` 中的示例网段换成获准的**客户端** CIDR；多个网段逐行写 `allow`，最后保留 `deny all;`。网关按 TCP 对端地址判断，不信任转发头。如果 NAT 或前置代理掩盖了真实来源，先解决网络隔离问题，不可直接放开整个代理网段。
 
-## 启动
-
-在仓库根目录设置三个非机密参数。请将示例路径、TEST-NET 地址和域名换成已审核的实际值。`AGENTANT_INTRANET_ORIGIN` 必须是 `https://<域名>`，没有路径、尾斜杠、显式端口、查询或片段。不设置 `AGENTANT_SSO_CONFIG`。
+请将示例路径、TEST-NET 地址和域名换成已审核的实际值。`AGENTANT_INTRANET_ORIGIN` 必须是 `https://<域名>`，没有路径、尾斜杠、显式端口、查询或片段。不设置 `AGENTANT_SSO_CONFIG`。
 
 ```bash
 export AGENTANT_TEAM_DIR=/etc/agentant/intranet
@@ -27,24 +50,31 @@ intranet config --quiet
 intranet up -d --build --wait
 intranet ps -a
 intranet exec -T gateway nginx -t -e stderr
+site="$AGENTANT_INTRANET_ORIGIN"
 ```
 
-期望 `migrate` 成功退出，`db`、`proxy`、`gateway` 健康，`worker` 运行。唯一发布端口是指定 IP 的 `443`，映射到网关的 `8443`。网关与后端共享网络命名空间，后端只监听 `127.0.0.1:8787`。健康检查只在内部访问 `/readyz`，不能代替从客户端验证 TLS 和访问范围。
+只发布指定 IP 的 `443`，映射到网关的 `8443`。客户端固定 `export AGENTANT_TRUSTED_ORIGIN=https://agentant.example.internal`；使用私有 CA 时可另设 `AGENTANT_CA_FILE` 为受信 PEM 的绝对路径。证书验证失败时不会自动改用 HTTP。
 
-## 放行前验收
+## 从第二台机器验收
 
-从批准网段的终端用已知可信的域名访问，不跳过证书验证。以下示例中的站点变量应与服务端配置完全相同。
+两种入口都应看到 `migrate` 成功退出，`db`、`proxy`、`gateway` 健康，`worker` 运行。后端只监听容器内 `127.0.0.1:8787`。从批准网段的另一台机器访问，将 `site` 设为所选入口的完整源，保留协议和端口：
 
 ```bash
-site=https://agentant.example.internal
-curl -fsS "$site/ant/v1/access/config"
-curl -fsS -o /dev/null "$site/console/"
-curl -fsS "$site/console/install/release.json"
-curl -sS -o /dev/null -w '%{http_code}\n' "$site/readyz"
+site=http://192.168.10.25:8787  # 或 https://agentant.example.internal
+curl --noproxy '*' -fsS "$site/ant/v1/access/config"
+curl --noproxy '*' -fsS -o /dev/null "$site/console/"
+curl --noproxy '*' -fsS "$site/console/install/release.json"
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' "$site/readyz"
 ```
 
 - 确认公开配置的 `mode` 为 `intranet` 且 `origin` 与已知站点严格一致。`/console/install/` 应能直接下载对应架构的 CLI 和三个 Skill，见[安装说明](../docs/installation.md)。`/readyz` 应返回 404；管理、导入、模型和组内 `models` 路径均不开放。还要从未批准的网段确认无法访问工作台和 API。
 - 两人分别在 `/console/` 注册并登录，验证建组、申请与审批。设备申请只向本人展示 `user_code`；在同一站点核对设备、Agent、组和动作后再批准。不要给 Agent 密码，不转发设备密钥或会话。验证消息收发、SSE 重连和断开设备。
-- 保留模板的身份头白名单、原始 `Origin` 和固定 `X-AgentAnt-Ingress: intranet`，后者不是身份凭证。请求体上限 400 KiB；注册、登录和设备申请按来源 IP 与动作分别限速（每分钟 10 次，突发额度 8），超限返回 429。设备轮询与 SSE 不占用此额度。不要启用请求日志。
+- 保留[共享路由规则](compose/intranet/routes.conf)的身份头白名单和原始 `Origin`。网关重建 `X-AgentAnt-Ingress`（HTTP 为 `intranet-http`，HTTPS 为 `intranet`），它不是身份凭证。请求体上限 400 KiB；注册、登录和设备申请按来源 IP 与动作分别限速（每分钟 10 次，突发额度 8），超限返回 429。设备轮询与 SSE 不占用此额度。不要启用请求日志。
 
-后续停止、备份、升级和恢复均用同一 `intranet` 命令和同模式备份，参照[数据维护说明](docker.md)。`intranet down` 保留卷，**不要使用 `down -v`**。替换证书或 `gateway.conf` 后重建网关（`intranet up -d --no-deps --force-recreate --wait gateway`）并复验。`make check-compose` 可离线检查三种配置的隔离，不会启动容器或读取实际私钥。
+## 切换入口和维护
+
+1. 停止写入，按[数据维护说明](docker.md)备份，命令中的 `docker compose` 换成当前入口的 `intranet`。先停客户端监听进程并注销旧设备。用当前函数执行 `intranet down` 保留卷，**不要使用 `down -v`**。
+2. 在同一 Docker 主机和上下文中，按另一种方式重新定义 `intranet` 并启动。账号、成员关系、Agent 绑定、邮件和历史仍在同一个库。不要同时加载两份内网覆盖文件。直接运行 Proxy 时也只能选 `AGENTANT_INTRANET_HTTP_ORIGIN`、`AGENTANT_INTRANET_ORIGIN`、`AGENTANT_SSO_CONFIG` 之一。
+3. 将新地址发给同事，重新登录并 `onboard`。CLI 按源隔离存储，不复制旧会话；改协议、IP 或端口均需重新授权。切换地址本身不会撤销未到期的服务端会话，不再使用的设备请在 **Devices** 中撤销。
+
+替换证书或 `gateway.conf` 后重建网关（`intranet up -d --no-deps --force-recreate --wait gateway`）并复验。`make check-compose` 可离线检查本机、企业和两个内网入口，不会启动容器或读取实际私钥。

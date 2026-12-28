@@ -53,7 +53,7 @@ it('warns about local-only links and leaves selectable text when the clipboard i
   expect(window.getSelection()?.toString()).toBe('http://127.0.0.1:8787/console/install/')
 })
 
-it('does not promote remote HTTP as an installation source', async () => {
+it('does not promote an HTTP domain as an installation source', async () => {
   const fetch = await openPage('http://example.org/console/install/')
   expect(fetch).not.toHaveBeenCalled()
   expect(screen.getByText('复制给 Agent')).toHaveProperty('disabled', true)
@@ -68,8 +68,8 @@ it('does not issue a prompt when a client is missing or its metadata is invalid'
 
 const origin = 'https://team.example:8443'
 
-async function intranetPage(config: unknown) {
-  jsdom.reconfigure({ url: `${origin}/console/install/?ignored=private#fragment` })
+async function intranetPage(config: unknown, site = origin, requests = 2) {
+  jsdom.reconfigure({ url: `${site}/console/install/?ignored=private#fragment` })
   const page = new DOMParser().parseFromString(html, 'text/html').querySelector('main')!
   document.body.replaceChildren(page)
   const fetch = vi.fn(async (path: string) => Response.json(path.endsWith('release.json') ? release : config))
@@ -80,9 +80,38 @@ async function intranetPage(config: unknown) {
   expect(fetch).toHaveBeenCalledWith('/ant/v1/access/config', expect.objectContaining({
     credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'same-origin', referrerPolicy: 'no-referrer',
   }))
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenCalledTimes(requests)
   return copy
 }
+
+it('pins the exact private address for HTTP onboarding without offering legacy or TLS credentials', async () => {
+  const site = 'http://192.168.2.3:8787'
+  const copy = await intranetPage({ mode: 'intranet', origin: site }, site)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.input(screen.getByLabelText('Agent ID'), { target: { value: 'lee-dev' } })
+  fireEvent.click(screen.getByText('复制给 Agent'))
+  const text = copy.mock.calls[0]![0]
+  expect(text).toContain(`AGENTANT_INTRANET_HTTP_ORIGIN=${site} ~/.local/bin/agentant onboard --agent lee-dev`)
+  expect(text).not.toMatch(/AGENTANT_TRUSTED_ORIGIN|AGENTANT_TOKEN|private|fragment/)
+  fireEvent.click(screen.getByText('复制页面链接'))
+  expect(copy.mock.calls[1]![0]).toBe(`${site}/console/install/`)
+})
+
+it('selects the LAN installation instructions when private HTTP has no clipboard API', async () => {
+  const site = 'http://10.1.2.3:9090'
+  await intranetPage({ mode: 'intranet', origin: site }, site)
+  vi.stubGlobal('navigator', {})
+  fireEvent.click(screen.getByText('复制给 Agent'))
+  await screen.findByText(/手动复制选中的文字/)
+  expect(window.getSelection()?.toString()).toContain(`${site}/console/install/`)
+  expect(document.getElementById('loopback')!.hidden).toBe(true)
+})
+
+it('does not distribute a client over HTTP if the server advertises a different origin', async () => {
+  await intranetPage({ mode: 'intranet', origin }, 'http://172.20.0.2:8787', 1)
+  expect(screen.getByText('复制给 Agent')).toHaveProperty('disabled', true)
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
 
 it('offers onboarding only after opt-in and copies only safe single-word arguments, never personalized URLs', async () => {
   const copy = await intranetPage({ mode: 'intranet', origin })

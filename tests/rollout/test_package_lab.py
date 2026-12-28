@@ -18,7 +18,7 @@ class Package(unittest.TestCase):
         self.enterContext(patch("ops.package_client.platform.machine", return_value="x86_64"))
         self.release = self.root / "target/release"
         self.add("Cargo.toml", '[workspace.package]\nversion="0.1.0"')
-        self.add("docs/ready/versions.lock", '[lab]\nmigration="0022_intranet"')
+        self.add("docs/ready/versions.lock", '[lab]\nmigration="0023_listener_login"')
         for name in ("deploy/run_lab.py", "deploy/lab.md", *FIXTURES):
             self.add(name)
         for name in GRANTS:
@@ -53,7 +53,7 @@ class Package(unittest.TestCase):
         with tarfile.open(output) as archive:
             manifest = json.load(archive.extractfile("agentant-lab/lab-manifest.json"))
             self.assertTrue(manifest["synthetic_only"])
-            self.assertEqual(manifest["migration"], "0022_intranet")
+            self.assertEqual(manifest["migration"], "0023_listener_login")
             for name in ("0001_access", "0017_notifications", "0018_registry",
                          "0019_workflows", "0020_federation", "0021_team_portal", "0022_intranet"):
                 self.assertIn(f"db/grants/{name}.sql", manifest["files"])
@@ -68,6 +68,22 @@ class Package(unittest.TestCase):
                 self.assertTrue(item.isfile() and item.name.startswith("agentant-lab/"))
                 self.assertEqual((item.mtime, item.uname, item.gname), (0, "", ""))
                 self.assertNotIn(b"synthetic-private", archive.extractfile(item).read())
+
+    def test_shared_access_mode_is_packed_once_and_must_match_both_pages(self):
+        shared = "accessMode-a1.js"
+        self.add(f"{CONSOLE}/assets/{shared}")
+        for page in ("index.html", "install/index.html"):
+            path = self.root / CONSOLE / page
+            path.write_text(path.read_text().replace("modulepreload-polyfill-1.js", shared))
+        archive, _ = package(self.root, self.release)
+        with tarfile.open(archive) as bundle:
+            self.assertEqual(bundle.getnames().count(f"agentant-lab/{CONSOLE}/assets/{shared}"), 1)
+        index = self.root / CONSOLE / "install/index.html"
+        original = index.read_text()
+        for unexpected in ("accessMode-other.js", "private-a1.js", "../accessMode-a1.js"):
+            index.write_text(original.replace(shared, unexpected))
+            with self.assertRaisesRegex(ValueError, "Unexpected console assets"):
+                package(self.root, self.release)
 
     def test_mixed_client_or_stale_skill_is_not_distributed(self):
         self.add(f"{CONSOLE}/install/agentant", "a different build")

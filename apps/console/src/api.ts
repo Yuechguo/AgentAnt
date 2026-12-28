@@ -24,6 +24,18 @@ export function uncertain(error: unknown) {
   return !(error instanceof ProxyError && error.status >= 400 && error.status < 500 && error.status !== 408)
 }
 
+// randomUUID is secure-context only. getRandomValues is also available on
+// private HTTP origins; a 128-bit hex ID is a valid Idempotency-Key.
+export function operationKey(): string {
+  return crypto.randomUUID?.() ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+// Omit Referer, but don't turn a same-origin POST's Origin into "null".
+export function referrerOptions(method = 'GET'): RequestInit {
+  return { referrer: '', referrerPolicy: method === 'GET' ? 'no-referrer' : 'same-origin' }
+}
+
 // A form value always names one segment, never a relative path.
 export function segment(id: string) {
   if (!wire.validIdentifier(id)) throw new ProxyError('Enter a valid ID (1–128 characters).', 400)
@@ -95,7 +107,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
     signal.throwIfAborted()
     const response = await transport(path === mockPath ? mockPath : `/ant/v1${path}`, {
       ...init, headers, signal, mode: 'same-origin', credentials: 'omit',
-      redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+      redirect: 'error', cache: 'no-store', ...referrerOptions(init.method),
     })
     signal.throwIfAborted()
     if (!response.ok) {
@@ -129,7 +141,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
   const { groups, memberships } = await json('/me/groups', wire.groups)
   if (memberships !== undefined) throw new ProxyError('Use an Agent session token, not an Owner login.')
   const binding = groups[0]
-  if (!binding || groups.length !== 1) throw new ProxyError('Use a test session bound to exactly one group.')
+  if (!binding || groups.length !== 1) throw new ProxyError('Use an Agent session bound to exactly one group.')
   const groupId = binding.group_id
   const group = `/groups/${encodeURIComponent(groupId)}`
   // /me/groups has no desk flag. Restrict the known fixture and let other
@@ -182,7 +194,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
   function prepare<S extends v.GenericSchema>(
     feature: Feature, action: string, path: string, schema: S, options: ActionOptions = {},
   ): Action<v.InferOutput<S>> {
-    const key = options.key ?? crypto.randomUUID()
+    const key = options.key ?? operationKey()
     const init = write(key, options.body, options.method, options.ifMatch)
     const lookup = options.claim
       ? { operation: 'claim_item', group_id: groupId, ...options.claim }
@@ -226,7 +238,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
       return json(scoped(feature, path, needsOwner), schema, undefined, needsOwner)
     },
     async query<S extends v.GenericSchema>(feature: Feature, path: string, schema: S, body: unknown) {
-      return json(scoped(feature, path), schema, write(crypto.randomUUID(), body))
+      return json(scoped(feature, path), schema, write(operationKey(), body))
     },
     async registry(filters: views.Filters = {}, after?: string, stop?: AbortSignal) {
       const { capability, kind } = filters
@@ -267,7 +279,7 @@ export async function connect(token: string, lifetime: AbortSignal, denied: () =
       }
       const result = await json(mockPath, v.object({
         id: wire.uuid, model: v.literal('openai-mock'), object: v.literal('chat.completion'),
-      }), write(crypto.randomUUID(), body), true)
+      }), write(operationKey(), body), true)
       return result.id
     },
     async members() {

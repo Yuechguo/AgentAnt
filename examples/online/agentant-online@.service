@@ -5,9 +5,11 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-# Replace with the independently verified HTTPS origin. Never put tokens here.
+# Select the exact origin used for onboarding. Never put tokens here.
 Environment=AGENTANT_TRUSTED_ORIGIN=https://agentant.example.invalid
 # Environment=AGENTANT_CA_FILE=/etc/agentant/service-roots.pem
+# For private HTTP replace the HTTPS settings above with this one:
+# Environment=AGENTANT_INTRANET_HTTP_ORIGIN=http://192.168.10.25:8787
 UnsetEnvironment=AGENTANT_TOKEN AGENTANT_URL
 ExecStart=%h/.local/bin/agentant --session %i online --input %h/.config/agentant/online.json
 StandardInput=null

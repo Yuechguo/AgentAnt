@@ -1,23 +1,11 @@
 // Standalone, anonymous page. Never import the workspace client or copy the
 // current location's query string, fragment, credentials or login state.
+import { accessMode, isIntranetHttp, isLoopback } from './accessMode'
+
 function anonymous(): RequestInit {
   return {
     credentials: 'omit', mode: 'same-origin', redirect: 'error', cache: 'no-store',
     referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000),
-  }
-}
-
-// Keep the installer self-contained: the public kit ships only its entry
-// bundle and Vite's preload helper, never the workspace's discovery code.
-async function offersOnboarding(address: URL) {
-  if (address.protocol !== 'https:' || address.origin !== location.origin || address.username || address.password) return false
-  try {
-    const response = await fetch('/ant/v1/access/config', anonymous())
-    if (response.status !== 200) return false
-    const config = await response.json() as { mode?: unknown; origin?: unknown }
-    return config?.mode === 'intranet' && config.origin === address.origin
-  } catch {
-    return false
   }
 }
 
@@ -32,11 +20,14 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
   const onboard = page.querySelector<HTMLInputElement>('#onboard')!
   const fields = page.querySelector<HTMLElement>('#onboard-fields')!
   const ids = ['agent', 'group', 'device'].map(id => page.querySelector<HTMLInputElement>(`#${id}`)!)
-  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname)
+  const local = isLoopback(address)
   const secure = address.protocol === 'https:' && /^[a-z0-9.-]+$/.test(address.hostname)
-  if (!secure && !(local && address.protocol === 'http:')) {
+  const candidate = (secure || isIntranetHttp(address)) && address.origin === location.origin
+  const mode = candidate ? await accessMode() : undefined
+  const verified = typeof mode === 'object' && mode.origin === address.origin
+  if (address.username || address.password || (!secure && !(address.protocol === 'http:' && (local || verified)))) {
     feedback.className = 'problem'
-    feedback.textContent = '请从可信的 HTTPS 安装页或本机沙箱打开。'
+    feedback.textContent = '请从配置的内网站点、可信 HTTPS 安装页或本机沙箱打开。'
     return
   }
   const url = `${address.origin}/console/install/`
@@ -67,7 +58,6 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
     const digest = page.querySelector<HTMLElement>('#digest')!
     digest.textContent = `SHA-256 · ${sha256}`
     digest.hidden = false
-    let verified = false
     onboard.checked = false
     function updatePrompt() {
       const target = runtime.value === 'auto' ? '当前运行环境（不确定时先问我）' : runtime.value
@@ -91,10 +81,11 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
         return
       }
       const [agent, group, device] = values
+      const setting = secure ? 'AGENTANT_TRUSTED_ORIGIN' : 'AGENTANT_INTRANET_HTTP_ORIGIN'
       prompt.textContent += '\n安装成功后，我另行授权你在当前设备发起以下接入申请：\n' +
-        `AGENTANT_TRUSTED_ORIGIN=${address.origin} ~/.local/bin/agentant onboard --agent ${agent} --group ${group} --device ${device}\n` +
+        `${setting}=${address.origin} ~/.local/bin/agentant onboard --agent ${agent} --group ${group} --device ${device}\n` +
         `请立即把 user_code 单独报告给我，等待我在 ${address.origin}/console/ 核对后亲自批准。不要代我审批、索要密码或发送令牌。` +
-        `如需组主审批，请报告等待状态。接入成功后用 whoami、doctor 和 status 核对 ${agent} 与 ${group}，再按我的要求协作。`
+        `如需组主审批，请报告等待状态。接入成功后沿用相同的 ${setting} 和返回的 --session，用 whoami、doctor 和 status 核对 ${agent} 与 ${group}，再按我的要求协作。`
     }
     updatePrompt()
     runtime.addEventListener('change', updatePrompt)
@@ -104,8 +95,7 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
     })
     copyLink.addEventListener('click', () => copy(link, local ? '已复制本机链接。' : '已复制不含身份信息的安装页链接。'))
     runtime.disabled = copyLink.disabled = false
-    if (await offersOnboarding(address)) {
-      verified = true
+    if (verified) {
       onboarding.hidden = false
       onboard.addEventListener('change', updatePrompt)
       fields.addEventListener('input', updatePrompt)

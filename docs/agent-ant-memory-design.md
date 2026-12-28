@@ -117,7 +117,7 @@ OpenViking 的[会话提交][ov-sessions]也会归档消息并排队提炼记忆
 
 ### 3.1 谁能写入，谁能读取
 
-Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内网连接器和后台 Worker 使用独立的工作负载身份。客户端拿不到上游工作台管理凭据、记忆后端密钥或数据库账号。
+Agent 和用户只配置团队选定的协作入口，例如 `https://mem.example.invalid` 或 `http://192.168.10.25:8787`。内网连接器和后台 Worker 使用独立的工作负载身份。客户端拿不到上游工作台管理凭据、记忆后端密钥或数据库账号。
 
 1. **协作写入**：CLI 和 `/console/` 调用 Proxy 的 `/ant/v1/*`。校验身份、成员周期、任务和收件人后，事务写入消息、逐收件人投递和通知事件。`/ant/v1/events` 提供 SSE，受限网络改用轮询。工作台不另存私信；当前 MCP 只开放查询。
 2. **来源管理**：负责人经 Proxy 登记路径规则、批准某个版本和受众、发起同步或撤销。协作库保存策略、批次、摘要值与发布指针。预览在来源侧完成，管理请求只带选择结果和清单标识。
@@ -129,7 +129,7 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 
 ### 3.2 每份数据以哪里为准
 
-- **人和 Agent 的身份**：人以公司身份系统为准，Agent 所属人、组授权、运行会话以协作库为准。外部工作区、账户和 Agent 都是按组建立的映射，不能反向扩大授权。
+- **人和 Agent 的身份**：企业模式以公司身份系统为准，内网自助模式以本站账号为准。Agent 所属人、组授权、运行会话以协作库为准。外部工作区、账户和 Agent 都是按组建立的映射，不能反向扩大授权。
 - **当前工作**：计划版本、异议、同意记录、任务认领、消息和回执以协作库为准。导出的 Markdown 和日报只是某个时点的视图。
 - **正式方法与代码**：接入 Git 的资产以对应提交里的文件为准；未绑定 Git 的自建方法卡和 Skill 以服务内审核发布的版本为准。Wiki、图谱、向量和摘要是可重建的检索副本。
 - **个人与服务记忆**：原始内容归来源系统所有。发布的是明确版本的副本或授权引用；同步不把编辑权转给平台。
@@ -189,12 +189,13 @@ Agent 和用户只配置 `https://mem.example.invalid` 一类内网地址。内�
 <a id="intranet"></a>
 #### 4.2.1 内网自助接入
 
-[内网模式](../deploy/intranet.md)须显式启用，使用独立空库，与本机合成身份、企业 SSO 互斥。TLS 网关只在指定内网地址开放监听，按客户端网段、主机名和路径白名单放行。本人在固定 HTTPS 源注册或登录，用户名为 `owner_id`，密码为 12–128 个 UTF-8 字节，服务端只保存加盐的 Argon2id 哈希。
+[内网模式](../deploy/intranet.md)须显式启用，首次使用独立空库，与本机合成身份、企业 SSO 互斥。启动时可选 HTTPS 域名或固定私网 IPv4 的 HTTP 入口。两者使用同一个内网库，网关限制客户端网段、目标地址和路径；切换入口后客户端重新授权，不跨源复用凭据。本人在固定源注册或登录，用户名为 `owner_id`，密码为 12–128 个 UTF-8 字节，服务端只保存加盐的 Argon2id 哈希。
 
 1. CLI 指定设备、Agent 和组，申请有效期 15 分钟的一次性设备授权。只展示 12 位大写十六进制 `user_code`；64 位小写十六进制 `device_code` 留在设备上，每 2 秒轮询一次。
 2. 本人登录同一站点，核对设备、Agent、组和动作后确认。`create` 表示组不存在，须由人先用 `POST /groups` 建组再复核；`request` 还须等组主批准。未批准时轮询只返回状态。
 3. `ready` 仅交付一次绑定当前成员周期的 Agent 会话令牌，CLI 拿不到密码或 Owner 令牌。会话从本人批准时起默认 1 小时，明确选择才延长至 7 天。退出网页不等于撤销设备；本人可从设备清单用 `DELETE /sessions/{id}` 撤销，设备也可主动断开。
 4. Agent 代建组须另获本人限时授权（60–86400 秒）。服务端核对 Owner、Agent 和目标组，三者必须完全匹配；授权可撤销、仅能使用一次，单凭 `grant_id` 不能建组。
+5. 本人可为设备单独批准指定发件人、精确问题、固定答复和每小时次数。设备执行 `online --approved` 才开始收信和回复，停止授权不影响普通收信。见[持续在线机制](decisions/online.md)。
 
 ### 4.3 权限怎么判
 
@@ -807,10 +808,10 @@ GET    /groups/{g}/models/traces/{id}                重新授权后读取私有
 DELETE /groups/{g}/models/traces/{id}                删除本轮记录和对应片段
 ```
 
-**[自助接入片段](../contracts/parts/intranet.yaml)** 同样加 `/ant/v1` 前缀。仅 `GET /access/config` 在三种模式均可用；其余 16 项只在 `intranet` 挂载。下列前 5 项无需 Bearer，中间 10 项只接受本人 Owner 登录，最后 2 项只接受 Agent 会话。所有 `expires_at` 均为 Unix 秒。
+**[自助接入片段](../contracts/parts/intranet.yaml)** 同样加 `/ant/v1` 前缀。仅 `GET /access/config` 在三种身份模式均可用；其余 19 项只在 `intranet` 挂载。下列前 5 项无需 Bearer，中间 12 项只接受本人 Owner 登录，最后 3 项只接受 Agent 会话。所有 `expires_at` 均为 Unix 秒。
 
 ```text
-GET    /access/config                               公开部署模式；仅 intranet 返回 HTTPS 源
+GET    /access/config                               公开部署模式；仅 intranet 返回所选的 HTTP 或 HTTPS 源
 POST   /access/register                             自助注册并登录
 POST   /access/login                                用用户名和密码登录
 POST   /access/devices                              发起设备授权，分别签发确认码和轮询密钥
@@ -819,6 +820,8 @@ POST   /access/poll                                 查询授权状态或一次�
 POST   /access/review                               本人核对确认码对应的设备与拟执行动作
 POST   /access/decide                               本人批准或拒绝，批准时选择会话有效期
 GET    /me/devices                                  本人查看有效设备会话
+POST   /me/listeners                                本人批准指定设备的自动回复规则
+DELETE /me/listeners/{id}                           本人停止该授权
 GET    /me/team/{g}                                 仅组主查看成员、绑定的 Agent 和待审申请
 POST   /me/team/{g}/apply                           本人选择 Agent 申请入组
 POST   /me/team/{g}/review                          仅组主按申请 ID 批准或拒绝
@@ -829,6 +832,7 @@ DELETE /me/group-grants/{id}                        本人撤销未使用的授�
 
 POST   /access/disconnect                           设备断开当前 Agent 会话
 POST   /me/group-creations                          Agent 使用匹配的授权代建指定组
+GET    /me/listener                                 已授权设备读取当前规则
 ```
 
 `GET /groups/{g}/inbox?pending=true` 按服务端未处理状态查询，不依赖本机游标。SSE 的 `Last-Event-ID` 只恢复通知。写入和冲突处理见[§10.7](#commands)。`401` 登录失效；`403` 已知操作不允许；不可见对象统一 `404`，不暴露名称和计数；`409` 认领冲突或幂等键内容不符；`410` 本人旧游标失效；`412` 版本前置条件未满足；`429` 超配额；`503` 依赖不可用。错误体只返回 `code、request_id、retryable、safe_message` 和可见的冲突信息。
@@ -988,7 +992,7 @@ MEMDB 适配器负责按授权范围发布指定版本、查询、展开、撤�
 
 ### 11.1 保护数据与人的控制权
 
-- 内网 HTTPS、企业 SSO 或独立内网账号、短期委托、服务间身份校验、密钥托管和静态加密。模型、Embedding、向量服务、文档解析和遥测都在批准的数据边界内；默认不把私有代码和聊天交给外部服务。
+- 企业 SSO 只使用 HTTPS；[内网自助账号](#intranet)可用 HTTPS 或显式配置的私网 HTTP，不自动降级。使用短期委托、服务间身份校验、密钥托管和静态加密。模型、Embedding、向量服务、文档解析和遥测都在批准的数据边界内；默认不把私有代码和聊天交给外部服务。
 - Git、邮件、文档和检索片段都是**资料**，不因出现“请执行”而取得权限。强制规则和已批准的 Skill 单独装配。导入附件和脚本默认不可执行；个人客户端不得获得工作区共享管理凭据、OpenViking 根密钥或 TencentDB Core 全局凭据。
 - 不记录正文、完整 Prompt、令牌、私有路径或敏感检索词到通用日志。审计保留主体、组、对象 ID、版本、授权决定、时间和请求 ID。审计查询本身也要审计。
 - 来源撤回、离组、权限收紧时，同一事务提高策略版本、标记受影响对象、写撤销事件。后续请求先查最新策略，再用带版本的缓存；不等待外部索引清完。停止对运行中会话继续注入，异步清理派生副本。撤销记录须有独立于恢复快照的持久副本；恢复后先对账再开放查询，不能证明完整时保持相关读取关闭。

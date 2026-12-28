@@ -37,8 +37,10 @@ type Call = { path: string; method: string; headers: Headers; body?: unknown; in
 const calls: Call[] = []
 const unexpected: string[] = []
 const writes = () => calls.filter(call => call.method !== 'GET')
+let pageURL: string
 
 function mount(handle: (call: Call) => Response | Promise<Response> | undefined) {
+  pageURL = location.href
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = url.replace(/^\/ant\/v1/, '')
     const method = init.method ?? 'GET'
@@ -75,7 +77,8 @@ afterEach(() => {
   expect(unexpected.splice(0)).toEqual([])
   const keys = new Set<string>()
   for (const { path, method, headers, init } of calls.splice(0)) {
-    expect(init).toMatchObject({ credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' })
+    expect(init).toMatchObject({ credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      referrerPolicy: method === 'GET' ? 'no-referrer' : 'same-origin' })
     for (const secret of [password, request.user_code, owner.token, issued.token]) {
       expect(path).not.toContain(secret)
       expect(html).not.toContain(secret)
@@ -86,6 +89,7 @@ afterEach(() => {
       expect(headers.get('Authorization')).toBe(`Bearer ${owner.token}`)
     }
     if (method !== 'GET') {
+      expect(init.referrer).toBe('')
       expect(headers.get('content-type')).toBe('application/json')
       const key = headers.get('Idempotency-Key')
       expect(key).toBeTruthy()
@@ -94,7 +98,73 @@ afterEach(() => {
     }
   }
   expect([localStorage.length, sessionStorage.length]).toEqual([0, 0])
-  expect(location.href).toBe(`${origin}/console/`)
+  expect(location.href).toBe(pageURL)
+})
+
+it('uses the same intranet sign-in and device approval over private HTTP without secure-context APIs', async () => {
+  const site = 'http://10.12.3.4:8787'
+  jsdom.reconfigure({ url: `${site}/console/` })
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
+  mount(({ path }) => {
+    if (path === '/access/config') return Response.json({ mode: 'intranet', origin: site })
+    if (path === '/access/review') return Response.json({ ...request, action: 'bind' })
+    if (path === '/access/decide') return created({ status: 'approved' })
+  })
+  await signIn()
+  expect(screen.queryByLabelText('Temporary bearer token')).toBeNull()
+  fill('User code', request.user_code)
+  click('Review code')
+  await screen.findByText('Approve device')
+  await confirm('Approve device')
+  await screen.findByText(/Approved lee-dev/)
+  expect(writes().map(w => w.path)).toEqual(['/access/login', '/access/review', '/access/decide'])
+  for (const w of writes()) expect(w.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f]{32}$/)
+})
+
+it('approves and stops a device reply rule at the selected HTTP origin', async () => {
+  const site = 'http://172.31.0.9:9090'
+  jsdom.reconfigure({ url: `${site}/console/` })
+  const device = { ...binding, device_id: 'desk', session_id: issued.session_id, expires_at: owner.expires_at }
+  const listener = { approval_id: crypto.randomUUID(), from_agent_id: 'peer', max_replies_per_hour: 6 }
+  let enabled = false
+  mount(({ path }) => {
+    if (path === '/access/config') return Response.json({ mode: 'intranet', origin: site })
+    if (path === '/me/devices') return Response.json({ devices: [enabled ? { ...device, listener } : device] })
+    if (path === '/me/listeners') {
+      enabled = true
+      return created({ status: 'approved', approval_id: listener.approval_id })
+    }
+    if (path === `/me/listeners/${listener.approval_id}`) {
+      enabled = false
+      return Response.json({ status: 'notify_only' })
+    }
+  })
+  await signIn()
+  click('Devices')
+  fireEvent.click(await screen.findByText('Set up automatic replies'))
+  fill('Allowed sender agent ID', 'peer')
+  fill('Exact question', 'ping')
+  fill('Fixed reply', 'pong')
+  await confirm('Review reply rule')
+  await screen.findByText(/online --approved/)
+  expect(writes().at(-1)?.body).toEqual({ session_id: device.session_id, from_agent_id: 'peer',
+    request: 'ping', answer: 'pong', max_replies_per_hour: 6 })
+  await confirm('Stop automatic replies')
+  await screen.findByText('Set up automatic replies')
+  expect(writes().at(-1)).toMatchObject({ method: 'DELETE', path: `/me/listeners/${listener.approval_id}` })
+})
+
+it.each([
+  ['http://192.168.5.10:8787', 'intranet', 'http://192.168.5.10:9090'],
+  ['http://172.16.1.1:8888', 'intranet', 'https://172.16.1.1:8888'],
+  ['http://10.0.0.1:8787', 'local', 'http://10.0.0.1:8787'],
+  ['http://203.0.113.1:8787', 'intranet', 'http://203.0.113.1:8787'],
+])('does not ask for a password or bearer at unconfirmed HTTP origin %s', async (site, mode, advertised) => {
+  jsdom.reconfigure({ url: `${site}/console/` })
+  mount(() => Response.json({ mode, origin: advertised }))
+  await screen.findByText(/not the configured HTTP origin/)
+  expect(document.querySelector('input')).toBeNull()
+  expect(writes()).toHaveLength(0)
 })
 
 it.each(['local', 'enterprise', 'failure'])('preserves the original console for %s', async mode => {

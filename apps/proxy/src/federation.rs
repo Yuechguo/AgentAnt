@@ -30,11 +30,12 @@ impl LoginMode {
     pub fn load() -> Result<Self, &'static str> {
         let config = env::var_os("AGENTANT_SSO_CONFIG");
         let intranet = env::var_os("AGENTANT_INTRANET_ORIGIN");
-        let mode = match (&config, &intranet) {
-            (None, None) => "local",
-            (Some(_), None) => "enterprise",
-            (None, Some(_)) => "intranet",
-            _ => return Err("Intranet and enterprise identity realms are mutually exclusive"),
+        let http = env::var_os("AGENTANT_INTRANET_HTTP_ORIGIN");
+        let mode = match (&config, &intranet, &http) {
+            (None, None, None) => "local",
+            (Some(_), None, None) => "enterprise",
+            (None, Some(_), None) | (None, None, Some(_)) => "intranet",
+            _ => return Err("Choose only one of intranet HTTPS, intranet HTTP or enterprise SSO"),
         };
         if env::var_os("AGENTANT_DEPLOYMENT").is_some_and(|value| value != mode) {
             return Err("Deployment mode does not match the configured identity realm");
@@ -59,6 +60,15 @@ impl LoginMode {
             let origin = setting.to_str().and_then(canonical_origin).ok_or(
                 "Expected a canonical HTTPS AGENTANT_INTRANET_ORIGIN without a trailing slash",
             )?;
+            return Ok(Self::Intranet(origin.into()));
+        }
+        if let Some(setting) = http {
+            let origin = setting
+                .to_str()
+                .filter(|s| ant_ports::is_intranet_http_origin(s))
+                .ok_or(
+                    "Expected AGENTANT_INTRANET_HTTP_ORIGIN=http://PRIVATE_IPV4:PORT (1024–65535)",
+                )?;
             return Ok(Self::Intranet(origin.into()));
         }
         let path = config.ok_or("Missing enterprise identity configuration")?;
@@ -99,15 +109,23 @@ async fn check_ingress(
     let marker = "x-agentant-ingress";
     let allowed = match mode {
         LoginMode::Lab => !headers.contains_key(marker),
-        LoginMode::Enterprise(_) => !headers.get_all(marker).iter().any(|v| v == "intranet"),
+        LoginMode::Enterprise(_) => !headers
+            .get_all(marker)
+            .iter()
+            .any(|v| v == "intranet" || v == "intranet-http"),
         LoginMode::Intranet(origin) => {
             let probe = matches!(request.uri().path(), "/readyz" | "/healthz")
                 && !headers.contains_key(marker);
-            let gateway = headers
-                .get_all(marker)
-                .iter()
-                .map(|v| v.as_bytes())
-                .eq([b"intranet".as_slice()]);
+            // The TLS gateway checks SNI and Host. The HTTP gateway forwards
+            // the original authority so even clients without Origin (CLI)
+            // must be addressing the explicitly configured IP and port.
+            let gateway = match origin.strip_prefix("http://") {
+                Some(authority) => {
+                    headers.get_all(marker).iter().eq(["intranet-http"])
+                        && headers.get_all(header::HOST).iter().eq([authority])
+                }
+                None => headers.get_all(marker).iter().eq(["intranet"]),
+            };
             let same_origin = !headers.contains_key(header::ORIGIN)
                 || headers
                     .get_all(header::ORIGIN)

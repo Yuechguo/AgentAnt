@@ -1,0 +1,21 @@
+# Select this overlay OR intranet.yml, never both. Both use the same
+# intranet identity realm and volumes; only the public transport changes.
+name: agentant-intranet
+
+services:
+  migrate:
+    environment:
+      AGENTANT_DEPLOYMENT: intranet
+  proxy:
+    environment:
+      AGENTANT_INTRANET_HTTP_ORIGIN: "http://${AGENTANT_HTTP_IP:?Specify the host private IPv4 address}:${AGENTANT_PORT:-8787}"
+    ports: !override
+      - target: 8080
+        published: "${AGENTANT_PORT:-8787}"
+        host_ip: ${AGENTANT_HTTP_IP:?Specify the host private IPv4 address}
+  gateway:
+    volumes:
+      - ./deploy/compose/intranet:/etc/nginx/agentant-intranet:ro
+      - ./deploy/compose/intranet-http.conf:/etc/nginx/agentant.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -tq -e stderr && wget -q -T 3 -O /dev/null http://127.0.0.1:8787/readyz"]

@@ -162,19 +162,21 @@ pub struct Data {
 }
 
 impl Data {
-    fn validate(&self, origin: &str) -> CliResult<()> {
+    fn validate(&self, store: &Store) -> CliResult<()> {
         let mut sessions = HashSet::new();
         let mut requests = HashSet::new();
         let mut codes = HashSet::new();
-        if self.origin != origin
+        let has_devices = !self.pending.is_empty() || !self.devices.is_empty();
+        if self.origin != store.origin
+            || (store.intranet_http && !self.profiles.is_empty())
+            || (has_devices && !store.intranet_http && !self.origin.starts_with("https://"))
             || self.pending.iter().any(|p| {
-                !p.enrollment.valid(origin, &p.device_code)
+                !p.enrollment.valid(&self.origin, &p.device_code)
                     || !requests.insert(&p.enrollment.user_code)
                     || !codes.insert(&p.device_code)
             })
             || self.devices.iter().any(|d| {
-                !origin.starts_with("https://")
-                    || !sessions.insert(d.metadata.session_id)
+                !sessions.insert(d.metadata.session_id)
                     || !d.metadata.valid(&d.token)
                     || codes.contains(&d.token)
             })
@@ -196,6 +198,7 @@ pub struct Store {
     dir: PathBuf,
     path: PathBuf,
     origin: String,
+    intranet_http: bool,
 }
 
 pub(super) fn user_home() -> CliResult<(PathBuf, u32)> {
@@ -220,12 +223,17 @@ impl Store {
             return Err(e.into());
         }
         let origin = client.origin().to_owned();
-        let path = dir.join(format!("{}.json", origin.replace('/', "_")));
+        // Even an explicitly pinned 127.0.0.1 intranet must not select a
+        // legacy sandbox profile that happens to use the same port.
+        let intranet_http = client.is_intranet_http();
+        let prefix = if intranet_http { "intranet-" } else { "" };
+        let path = dir.join(format!("{prefix}{}.json", origin.replace('/', "_")));
         Ok(Self {
             uid,
             dir,
             path,
             origin,
+            intranet_http,
         })
     }
 
@@ -272,7 +280,7 @@ impl Store {
             return Err(CliError::Store);
         }
         let data: Data = serde_json::from_slice(&bytes).map_err(|_| CliError::Store)?;
-        data.validate(&self.origin)?;
+        data.validate(self)?;
         Ok(data)
     }
 
@@ -314,7 +322,7 @@ impl Store {
         // Re-read under the lock: another Agent may have received its response first.
         let mut data = self.load()?;
         change(&mut data)?;
-        data.validate(&self.origin)?;
+        data.validate(self)?;
         let bytes = serde_json::to_vec(&data).map_err(|_| CliError::Store)?;
         if bytes.len() as u64 > MAX_STORE {
             return Err(CliError::Store);

@@ -1,4 +1,4 @@
-//! Opt-in HTTPS self-service realm. Device approval is not an Owner login
+//! Opt-in intranet self-service realm. Device approval is not an Owner login
 //! exchange: only a single active Agent binding can ever be redeemed.
 
 mod devices;

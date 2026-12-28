@@ -1,6 +1,19 @@
 # AgentAnt · Docker Compose 部署
 
-一台 Linux 主机部署一套服务，Agent 在自己的执行环境中使用 CLI 或 HTTPS API。默认模式只用于**本机、合成数据**，数据库可跨容器重建保留。跨机使用见[企业入口](#enterprise)，不要把本机模式转发到局域网。
+一台 Linux 主机部署一套服务，Agent 在各自的执行环境中使用 CLI 或同源 API。启动时选择入口：
+
+- **团队内网，自助注册**：[HTTP 私网 IP](intranet.md#http) 无需证书；[HTTPS 域名](intranet.md#https) 使用团队证书。两个入口共用同一个内网数据库，选择其一启动。
+- **企业 SSO**：[企业入口](#enterprise) 只用 HTTPS，需 IdP 和人员映射。
+- **本机**：不加覆盖文件时只监听回环地址，使用预置的本机身份，不要将它转发到局域网。
+
+跨机 HTTP 快速启动（先限制客户端网段，替换为部署机的私网 IPv4）：
+
+```bash
+export AGENTANT_HTTP_IP=192.168.10.25
+docker compose -f docker-compose.yml -f deploy/compose/intranet-http.yml up -d --build --wait
+```
+
+默认端口 `8787`，可通过 `AGENTANT_PORT` 指定。打开 `http://192.168.10.25:8787/console/`。启动、停止、备份都要带同一份覆盖文件，见[内网部署及切换](intranet.md)。
 
 **服务已启动，想让同事先试一轮？** 转发[首次协作 Recipes](../docs/recipes/first-collaboration.md)。其中有浏览器双标签试收发、CLI 建组与回复自检，以及两位同事分别接入的步骤。
 
@@ -41,7 +54,7 @@ demo=$(mktemp -d)
 cli="$HOME/.local/bin/agentant"
 aa() {
   local role="$1"; shift
-  env -u AGENTANT_TOKEN -u AGENTANT_TRUSTED_ORIGIN -u AGENTANT_CA_FILE \
+  env -u AGENTANT_TOKEN -u AGENTANT_TRUSTED_ORIGIN -u AGENTANT_INTRANET_HTTP_ORIGIN -u AGENTANT_CA_FILE \
     HOME="$demo/$role" AGENTANT_URL="http://127.0.0.1:${AGENTANT_PORT:-8787}" "$cli" "$@"
 }
 for role in fde teams-agent; do
@@ -114,6 +127,6 @@ team run --rm -T --no-deps migrate
 
 ## 验证入口
 
-- `make check-compose`：用 Compose 解析并检查两种配置，不启动容器。
+- `make check-compose`：用 Compose 解析本机、企业、内网 HTTPS 和内网 HTTP，检查各自的端口、卷和配置，不启动容器。
 - `make test-compose`：需要可用的 Docker 与镜像源。构建后在随机项目和回环端口验证身份、安装包摘要、SSE、Worker、私信、容器重建后的幂等与回复；测试只销毁该随机项目的卷。
-- `make check` 中的[持久库联测](../tests/lab/test_persistent.py)另用临时 PG16 验证并发初始化、重启、权限、混用拒绝、失败回滚，以及双人 CLI 收发和新库恢复。本机有 `nginx` 时还会经过实际网关，用一次性证书和模拟 IdP 复测 HTTPS 登录与路由隔离。这些测试不替代容器启动或企业跨机验收。
+- `make check` 中的[持久库联测](../tests/lab/test_persistent.py)另用临时 PG16 验证并发初始化、重启、权限、混用拒绝、失败回滚，以及双人 CLI 收发和新库恢复。本机有 `nginx` 时还会经过实际网关，验证[内网 HTTP 收发与 HTTPS 切换](../tests/lab/test_intranet.py)，用一次性证书和模拟 IdP 复测企业登录与路由隔离。这些测试不替代容器启动或真实跨机验收。

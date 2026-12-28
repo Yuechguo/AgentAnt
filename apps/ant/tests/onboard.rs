@@ -38,6 +38,7 @@ impl Home {
             .env_remove("AGENTANT_TOKEN")
             .env_remove("AGENTANT_URL")
             .env_remove("AGENTANT_CA_FILE")
+            .env_remove("AGENTANT_INTRANET_HTTP_ORIGIN")
             .env("AGENTANT_TRUSTED_ORIGIN", ORIGIN)
             .args(args.split_whitespace());
         command
@@ -105,6 +106,42 @@ fn onboarding_rejects_unpinned_origins_secrets_and_mixed_selectors_before_storag
         "group create-delegated g --grant 669b0b42-2514-4110-83ee-c71ad70c3df2 --key create",
     ] {
         assert_eq!(home.run(args, 2)["code"], "invalid_input");
+    }
+    assert!(!home.0.join(".agentant").exists());
+}
+
+#[test]
+fn private_http_is_explicit_exact_and_cannot_exchange_login_credentials() {
+    const HTTP: &str = "http://10.2.3.4:8787";
+    const PIN: &str = "AGENTANT_INTRANET_HTTP_ORIGIN";
+    let home = Home::new();
+    let cli = |args: &str| {
+        let mut cmd = home.cli(args);
+        cmd.env_remove("AGENTANT_TRUSTED_ORIGIN").env(PIN, HTTP);
+        cmd
+    };
+    // The valid selection reaches the empty store. All other cases must
+    // stop before any connection, secret read or store creation.
+    check(&mut cli(RESUME), 3);
+    check(home.cli(RESUME).env(PIN, HTTP), 2);
+    check(home.cli(RESUME).env("AGENTANT_TRUSTED_ORIGIN", HTTP), 2);
+    check(cli(RESUME).env_remove(PIN).env("AGENTANT_URL", HTTP), 2);
+    check(cli(RESUME).env("AGENTANT_TOKEN", "private-legacy"), 2);
+    check(cli(RESUME).env("AGENTANT_CA_FILE", "/unused"), 2);
+    check(cli(RESUME).env("AGENTANT_URL", "http://10.2.3.5:8787"), 2);
+    check(cli(RESUME).env(PIN, "http://203.0.113.1:8787"), 2);
+    check(
+        &mut cli(&format!("{RESUME} --server http://10.2.3.4:8788")),
+        2,
+    );
+    for option in ["--access-token-file", "--proof-file"] {
+        let args = format!("login --device desk {option} /unused");
+        assert!(
+            check(&mut cli(&args), 2)["safe_message"]
+                .as_str()
+                .unwrap()
+                .contains("only for the lab")
+        );
     }
     assert!(!home.0.join(".agentant").exists());
 }

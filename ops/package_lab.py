@@ -46,17 +46,21 @@ def members(root, release, arch, version):
     for grant in GRANTS:
         file = folder / f"{grant}.sql"
         yield file.relative_to(root).as_posix(), read(file)
-    # Both pages reference the same Vite preload helper. Include it once.
+    # Vite puts its preload helper in the shared origin check when both
+    # entrypoints import it. Only bundle one reviewed, matching shared chunk.
     assets = set()
+    shared = None
     for page, prefix in (("index.html", "index"), ("install/index.html", "install")):
         index = read(root / CONSOLE / page)
         yield f"{CONSOLE}/{page}", index
         refs = re.findall(r'(?:src|href)="/console/assets/([^"]+)"', index.decode())
         entries = sorted(name for name in refs if re.fullmatch(rf"{prefix}-[\w-]+\.(js|css)", name))
-        preloads = [name for name in refs if re.fullmatch(r"modulepreload-polyfill-[\w-]+\.js", name)]
+        preloads = [name for name in refs if re.fullmatch(r"(?:modulepreload-polyfill|accessMode)-[\w-]+\.js", name)]
         if (sorted(Path(name).suffix for name in entries) != [".css", ".js"]
-                or len(preloads) > 1 or len(entries) + len(preloads) != len(refs)):
+                or len(preloads) > 1 or len(entries) + len(preloads) != len(refs)
+                or (shared is not None and shared != preloads)):
             raise ValueError(f"Unexpected console assets for {page}")
+        shared = preloads
         assets.update(refs)
     for asset in sorted(assets):
         name = f"{CONSOLE}/assets/{asset}"

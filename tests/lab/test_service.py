@@ -164,6 +164,8 @@ class Service(LabCase):
         for path, methods in spec("ant")["paths"].items():
             for method, operation in methods.items():
                 status = 200 if operation.get("security") == [] else 401
+                if operation.get("x-intranet-only"):
+                    status = 404  # Neither cross-host transport is mounted in the local lab.
                 self.request(re.sub(r"\{[^}]*\}", "fixture", path), None,
                              {} if method == "post" else None, status=status, method=method.upper())
         self.request(SEND, status=405)

@@ -16,7 +16,7 @@ use crate::{
 
 #[derive(Args, Default, PartialEq)]
 pub struct Selection {
-    /// Select a server. HTTPS must match AGENTANT_TRUSTED_ORIGIN.
+    /// Select a server. Must match the configured HTTPS or intranet HTTP origin.
     #[arg(long, global = true)]
     server: Option<String>,
     #[arg(long, global = true)]
@@ -46,7 +46,8 @@ pub struct Selection {
 
 #[derive(Subcommand)]
 pub enum Identity {
-    /// Request browser approval for --agent and --group at AGENTANT_TRUSTED_ORIGIN.
+    /// Request browser approval for --agent and --group. Set AGENTANT_TRUSTED_ORIGIN
+    /// (HTTPS) or AGENTANT_INTRANET_HTTP_ORIGIN (private IPv4 HTTP).
     Onboard(crate::onboard::Onboard),
     /// Exchange a private, single-line credential for a device login.
     Login {
@@ -539,7 +540,7 @@ impl Context {
             .ok_or(Error::InvalidInput("login requires --device"))?;
         // Decide the trust domain before opening either credential file.
         let credential = match (self.base.is_https(), proof_file, access_token_file) {
-            (false, Some(path), None) => proof(path)?,
+            (false, Some(path), None) if !self.base.is_intranet_http() => proof(path)?,
             (true, None, Some(path)) => access_token(path)?,
             _ => return Err(Error::InvalidInput(
                 "use --proof-file only for the lab or --access-token-file only for trusted HTTPS",
@@ -573,7 +574,7 @@ impl Context {
         let receipt = match command {
             Identity::Onboard(command) => {
                 let s = self.select;
-                if !self.base.is_https()
+                if !self.base.supports_onboarding()
                     || s.workspace.is_some()
                     || s.owner.is_some()
                     || s.login.is_some()
@@ -581,7 +582,7 @@ impl Context {
                     || s.confirm_owner.is_some()
                 {
                     return Err(Error::InvalidInput(
-                        "onboard requires HTTPS AGENTANT_TRUSTED_ORIGIN without Owner or session selectors",
+                        "onboard requires AGENTANT_TRUSTED_ORIGIN or AGENTANT_INTRANET_HTTP_ORIGIN without Owner or session selectors",
                     ).into());
                 }
                 return command

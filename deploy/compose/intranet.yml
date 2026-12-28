@@ -15,6 +15,7 @@ services:
         host_ip: ${AGENTANT_HTTPS_IP:?Specify the approved host IPv4 address}
   gateway:
     volumes:
+      - ./deploy/compose/intranet:/etc/nginx/agentant-intranet:ro
       - type: bind
         source: ${AGENTANT_TEAM_DIR:?Set absolute path to the private intranet directory}/gateway.conf
         target: /etc/nginx/agentant.conf

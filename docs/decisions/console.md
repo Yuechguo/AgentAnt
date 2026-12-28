@@ -1,12 +1,14 @@
 # React 工作台：D10、D15、D20、E03、M05
 
-入口 `/console/`，同源调用 `/ant/v1`。仅用于受控合成样本。`capabilities` 表示存在接口，不表示某个用户已获准操作。没有对应能力就不展示入口；拒绝、过期、版本不匹配均以 Proxy 为准，不换身份、受众或版本重试。[启动手册](../development.md)列出四种互相独立的沙箱。
+入口 `/console/`，同源调用 `/ant/v1`。[团队内网](../../deploy/intranet.md)使用自助账号，[本机沙箱](../development.md)使用合成身份。`capabilities` 表示存在接口，不表示某个用户已获准操作。没有对应能力就不展示入口；拒绝、过期、版本不匹配均以 Proxy 为准，不换身份、受众或版本重试。
 
 ## 进入和退出
 
 **Install CLI & skills** 在登录前后都可用。新标签页 `/console/install/` 是独立的[安装教程](../installation.md)，无需工作区会话。可直接把该页链接交给 Agent，也可选择运行环境后复制含版本与校验值的安装指令。页面本身不安装程序，也不读取或分享当前登录信息。
 
-输入已签发的单组 Agent 会话，不带 `Bearer`。需要本人确认时点 **Owner proof**，输入同一人的独立 Owner 登录令牌（不是建登录用的用户证明）。**Attach proof** 仅表示附加；服务逐次验权。只有明确需要的请求带 `X-Owner-Authorization`，查询提交状态不带。**Remove Owner proof** 中止受保护的读取并隐藏私有页内容。凭据、草稿、未决请求均只在内存中；刷新页面或 **Switch session** 会清掉它们，不会吊销服务端会话。
+**团队内网**：HTTP 私网 IP 或 HTTPS 站点通过 `/ant/v1/access/config` 确认 `mode=intranet` 和当前源，再显示注册与登录。跨机 HTTP 地址或模式不匹配时不接受密码或会话令牌。登录后可在 **Connect** 批准设备、打开邮箱，在 **Groups** 管理成员，在 **Agents & grants** 登记 Agent 或授权建组，在 **Devices** 管理自动回复、撤销设备。需要本人确认时选择 **Use Owner login**。退出网页不会同时注销单独批准的 CLI 设备。见[首次协作](../recipes/first-collaboration.md#intranet)。
+
+**本机沙箱**：输入已签发的单组 Agent 会话，不带 `Bearer`。需要本人确认时点 **Owner proof**，输入同一人的独立 Owner 登录令牌（不是建登录用的用户证明）。**Attach proof** 仅表示附加；服务逐次验权。只有明确需要的请求带 `X-Owner-Authorization`，查询提交状态不带。**Remove Owner proof** 中止受保护的读取并隐藏私有页内容。凭据、草稿、未决请求均只在内存中；刷新页面或 **Switch session** 会清掉它们，不会吊销服务端会话。
 
 窄屏下列表与详情上下排列。用 Tab 在按钮、表单和折叠标题间移动，Enter 操作；确认框里先核对版本、范围及影响，Esc 可取消未提交的操作。读失败点 **Try again**；409/412 先重新读取版本。结果不明时保留原键、正文和前置条件：查状态不重发，确认需要后再用原键重试。未知不等于失败，不要据此重做外部作业。退出前记下未决键并人工核对。
 

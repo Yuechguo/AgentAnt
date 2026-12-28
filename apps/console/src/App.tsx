@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { accessMode, type AccessMode } from './accessMode'
+import { accessMode, initialMode, isLoopback, type AccessMode } from './accessMode'
 import { connect, explain, type Session } from './api'
 import { ConsoleHeader } from './ConsoleHeader'
 import { Icon } from './Icon'
@@ -7,20 +7,20 @@ import { Intranet } from './Intranet'
 import { Workbench } from './Workbench'
 
 export function App() {
-  const [mode, setMode] = useState<AccessMode | undefined>(location.protocol === 'https:' ? undefined : 'legacy')
+  const [mode, setMode] = useState<AccessMode | undefined>(initialMode)
   useEffect(() => {
-    if (location.protocol !== 'https:') return
+    if (mode !== undefined) return
     const controller = new AbortController()
     void accessMode(controller.signal).then(result => {
       if (!controller.signal.aborted) setMode(result)
     })
     return () => controller.abort()
-  }, [])
+  }, [mode])
 
   if (!mode) return <main className="login"><p role="status">Checking console access…</p></main>
   if (mode === 'mismatch') return <main className="login"><section className="panel">
     <h1>Check the console address</h1>
-    <p role="alert">This is not the configured HTTPS origin. Ask your team for the trusted console link.</p>
+    <p role="alert">This is not the configured {location.protocol === 'https:' ? 'HTTPS' : 'HTTP'} origin. Ask your team for the correct console link.</p>
   </section></main>
   return mode === 'legacy' ? <Sandbox /> : <Intranet origin={mode.origin} />
 }
@@ -55,7 +55,7 @@ function Sandbox() {
     const token = input.current.value.trim()
     input.current.value = ''
     if (!/^[\x21-\x7e]+$/.test(token)) return setError('Enter just the token, without the “Bearer” prefix.')
-    if (location.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    if (location.protocol !== 'https:' && !isLoopback(new URL(location.href))) {
       return setError('Use HTTPS or a loopback address to connect.')
     }
     const controller = new AbortController()

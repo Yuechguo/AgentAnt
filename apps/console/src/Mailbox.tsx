@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { explain, type Send, type Session } from './api'
+import { explain, operationKey, type Send, type Session } from './api'
 import { CardPicker } from './CardView'
 import { useDesk } from './controls'
 import { AssetPicker } from './Evidence'
@@ -79,7 +79,7 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
       return
     }
     const operation = pending ?? {
-      key: crypto.randomUUID(), started: Date.now(),
+      key: operationKey(), started: Date.now(),
       message: {
         target: { kind: draft.audience, id: draft.audience === 'group' ? group : draft.to },
         type: draft.type, body: draft.body,

@@ -6,11 +6,12 @@
 
 ## 1. 先选定一个设备和会话
 
-在本人的 Linux 账号和实际运行监听进程的 `HOME` 下操作。下面域名和身份都是示例。通过可信渠道核对 HTTPS 源；私有 CA 才另设 `AGENTANT_CA_FILE` 为受信 PEM 的绝对路径。已有有效会话可直接从 `whoami` 开始。
+在本人的 Linux 账号和实际运行监听进程的 `HOME` 下操作。通过可信渠道核对[固定的内网服务源](../../deploy/intranet.md)，按协议只选一行；HTTPS 使用私有 CA 时另设 `AGENTANT_CA_FILE` 为受信 PEM 的绝对路径。已有有效会话时，沿用授权时的源和 `SID`，直接从 `whoami` 开始。
 
 ```bash
-unset AGENTANT_URL AGENTANT_TOKEN
+unset AGENTANT_URL AGENTANT_TOKEN AGENTANT_CA_FILE AGENTANT_TRUSTED_ORIGIN AGENTANT_INTRANET_HTTP_ORIGIN
 export AGENTANT_TRUSTED_ORIGIN=https://agentant.example.internal
+# HTTP 替代上一行：export AGENTANT_INTRANET_HTTP_ORIGIN=http://192.168.10.25:8787
 agentant onboard --agent cache-b --group pd-routing --device mail-desk
 # 本人在受信源的 /console/ 核对短码、设备、Agent 和组并批准；等待 CLI 返回 ready。
 SID='替换为 ready 返回的 session_id'
@@ -26,7 +27,7 @@ agentant --session "$SID" status
 
 **内网自助站点**：本人登录[内网工作台](../../deploy/intranet.md)，在 **Connected devices** 核对设备、Agent、组、会话尾号和截止时间。在对应设备下点 **Set up automatic replies**，填允许的发件 Agent ID、精确问题、固定答案和每小时上限（1–100），点 **Review reply rule**，复核后确认。服务器保存问答文本，每个收件绑定只允许一个设备、一名当前发件人、一组精确问答，问和答各最多 **1024 UTF-8 字节**，按大小写和空格精确比较。服务器固定双方成员周期、组策略版本和会话期限。修改时先停止旧批准，再审批新规则。
 
-此时可以直接用 `--approved`，无需复制 JSON。它只用指定设备的会话从受信 HTTPS 源取得本人批准的规则（`GET /ant/v1/me/listener`），不会把问答输出到日志或保存到本地。若还想在机器上用私有文件限定策略，改用下方 `--input`，文件必须与内网批准完全一致。二者互斥，不能省略，也不相互回退。
+此时可以直接用 `--approved`，无需复制 JSON。它只用指定设备的会话从接入时固定的内网源取得本人批准的规则（`GET /ant/v1/me/listener`），不会把问答输出到日志或保存到本地。若还想在机器上用私有文件限定策略，改用下方 `--input`，文件必须与内网批准完全一致。二者互斥，不能省略，也不相互回退。
 
 **非内网模式及合成实验**：使用 `--input`。沿用 [E08 受限处理](./receipts.md) 的外部受信配置方，在核对本人批准、工具隔离和重放条件后，单独预置 `mail_automation`，固定双方成员周期、组策略版本、一个发件人、受限会话白名单、预算和期限。此监听器要求不配置 `evidence_run / evidence_asset`。例如下例只放行该 SID、`route-a`，`max_rounds=1`、`hourly_calls=6`、`hourly_units=6`、`units_per_call=1`，期限不超过会话。夹具示例见[监听实验](../../tests/lab/test_online.py)的 `approve()`，不是生产授权脚本。
 
@@ -97,7 +98,7 @@ agentant --session "$SENDER_SID" thread "$THREAD_ID"
 
 ## 4. 用 systemd 用户服务管理一个会话
 
-只在本人明确选择常驻后使用[模板](../../examples/online/agentant-online@.service)。确认 CLI 实际在 `$HOME/.local/bin/agentant`，策略在上一节路径。若使用内网工作台的规则，把 `ExecStart` 尾部的 `--input %h/.config/agentant/online.json` 换成 `--approved`。把模板中的 `AGENTANT_TRUSTED_ORIGIN` 改为核验过的真实源，必要时指定 CA，不依赖交互式 shell 环境。服务管理器和同账号进程可以读这个账号的文件；不要多人共用账号。
+只在本人明确选择常驻后使用[模板](../../examples/online/agentant-online@.service)。确认 CLI 实际在 `$HOME/.local/bin/agentant`，策略在上一节路径。若使用内网工作台的规则，把 `ExecStart` 尾部的 `--input %h/.config/agentant/online.json` 换成 `--approved`。将模板中的 `Environment` 改为接入时使用的源：HTTPS 使用 `AGENTANT_TRUSTED_ORIGIN` 和可选的 CA；HTTP 则整行替换为 `Environment=AGENTANT_INTRANET_HTTP_ORIGIN=http://192.168.10.25:8787`，不保留 TLS 设置。不要依赖交互式 shell 环境。服务管理器和同账号进程可以读这个账号的文件；不要多人共用账号。
 
 ```bash
 install -d -m 0700 "$HOME/.config/systemd/user"

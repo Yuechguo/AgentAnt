@@ -64,19 +64,33 @@ class PersistentCluster:
     def migrate(self, mode="local", **kwargs):
         return self.program(BIN / "ant-migrate", AGENTANT_DEPLOYMENT=mode, **kwargs)
 
+    def check_listener_grants(self, *, intranet):
+        # A fresh installation applies grants after the schema. An existing
+        # deployment already has its 0022 ACL when the function is replaced.
+        probe = """SELECT has_function_privilege('ant_proxy',oid,'EXECUTE'),
+                          has_function_privilege('ant_worker',oid,'EXECUTE')
+                   FROM pg_proc WHERE oid='public.allow_device_listener(bytea,uuid,text,text,text,integer)'::regprocedure;"""
+        down, up = [(ROOT / "db/migrations" / f"0023_listener_login.{direction}.sql").read_text()
+                    for direction in ("down", "up")]
+        expected = "t|f" if intranet else "f|f"
+        self.assertEqual(self.sql(f"BEGIN;\n{probe}\n{down}\n{probe}\n{up}\n{probe}\nROLLBACK;").splitlines(),
+                         [expected] * 3)
+
     def ticket(self, kind, agent, **kwargs):
         return self.program("sh", "deploy/compose/agentant-local", kind, agent, **kwargs)
 
     def db_url(self, role="ant_proxy"):
         return f"postgresql://{role}@localhost/agentant?host={quote(str(self.root), safe='')}&sslmode=disable"
 
-    def services(self, stack, *, sso=None, intranet=False):
+    def services(self, stack, *, sso=None, intranet=None, http_ip="127.0.0.1"):
         lab = Lab(self.root, stack)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             public = sock.getsockname()[1]
         options = {"AGENTANT_SSO_CONFIG": str(sso)} if sso else {}
-        if intranet:
+        if intranet == "http":
+            options["AGENTANT_INTRANET_HTTP_ORIGIN"] = f"http://{http_ip}:{public}"
+        elif intranet == "https":
             options["AGENTANT_INTRANET_ORIGIN"] = f"https://localhost:{public}"
         _, port = lab.proxy(AGENTANT_DATABASE_URL=self.db_url(), **options)
         lab.process("ant-worker", "ant_worker", AGENTANT_DATABASE_URL=self.db_url("ant_worker"))
@@ -85,7 +99,10 @@ class PersistentCluster:
         # Use the shipped configuration, binding only ephemeral loopback
         # ports and placing all nginx temp files in this test's directory.
         folder = ROOT / "deploy/compose"
-        if intranet:
+        if intranet == "http":
+            vhost = (folder / "intranet-http.conf").read_text().replace(
+                "listen 8080", f"listen 127.0.0.1:{public}")
+        elif intranet == "https":
             vhost = (folder.parent / "agentant-intranet.nginx.conf").read_text()
             vhost = vhost.replace("listen 8443", f"listen 127.0.0.1:{public}").replace(
                 "agentant.example.internal:443", f"localhost:{public}").replace(
@@ -97,6 +114,10 @@ class PersistentCluster:
                 "agentant.example.internal", "localhost").replace("/etc/agentant/tls", str(self.root))
         else:
             vhost = (folder / "local.conf").read_text().replace("listen 8080", f"listen 127.0.0.1:{public}")
+        if intranet:
+            for fragment in ("limits.conf", "routes.conf"):
+                vhost = vhost.replace(f"include /etc/nginx/agentant-intranet/{fragment};",
+                                      (folder / "intranet" / fragment).read_text())
         vhost = vhost.replace("127.0.0.1:8787", f"127.0.0.1:{port}")
         config = (folder / "nginx.conf").read_text().replace(
             "/tmp/", str(self.root) + "/").replace("include /etc/nginx/agentant.conf;", vhost)
@@ -120,6 +141,7 @@ class Persistent(PersistentCluster, unittest.TestCase):
         self.assertEqual(self.sql("SELECT count(*) FROM pg_roles WHERE rolname LIKE 'ant\\_%' "
                                   "AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)"), "0")
         self.assertEqual(self.sql("SELECT has_table_privilege('ant_worker','messages','SELECT')"), "f")
+        self.check_listener_grants(intranet=False)
         self.assertEqual(self.sql("SELECT count(*) FROM pg_roles WHERE rolname IN "
                                   "('ant_ingest','ant_jobs') AND rolcanlogin"), "0")
         with ExitStack() as stack:
@@ -179,6 +201,7 @@ class Persistent(PersistentCluster, unittest.TestCase):
     def test_enterprise_has_no_local_issuer_and_rejects_mixed_modes_and_drift(self):
         self.migrate("enterprise")
         self.assertEqual(self.sql("SELECT count(*) FROM people"), "0")
+        self.check_listener_grants(intranet=False)
         self.migrate("local", ok=False)
         self.assertEqual(self.ticket("proof", "fde", ok=False), "")
         self.sql("UPDATE _agentant_grants SET checksum=decode('ff','hex') WHERE version=1")
