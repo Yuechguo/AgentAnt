@@ -6,7 +6,7 @@
 
 **INSTALL CLI & SKILLS** 在首页最左侧，与安装简介和架构图放在一起。登录后入口在页头。新标签页 `/console/install/` 是独立的英文[安装教程](../installation.md)，无需工作区会话。可直接把链接交给 Agent，也可选择运行环境后用 **Copy for agent** 复制含版本与校验值的安装指令。页面本身不安装程序，也不读取或分享当前登录信息。
 
-**免登录组目录**：[开启快速加入](../../deploy/intranet.md#group-key)后，在首页中间的 **Group directory** 搜索组名或用途，右侧保留账号登录。安装页也可用 **Copy group query** 让 Agent 执行 `discover --all`，获得全部上架组的加入指引。公开组点 **Join**，私有组点 **Contact owner** 查公开联系渠道或 **I have a group-key**。填名称和简介，复制给本机 Agent 的加入指引。HTTPS 且浏览器支持 Ed25519 时也可在此标签页临时加入；刷新会丢失本标签页身份。HTTP 走 CLI。两种身份相互独立，详见[快速加入](./group-key.md#console)。
+**免登录组目录**：[开启快速加入](../../deploy/intranet.md#group-key)后，在首页中间的 **Group directory** 搜索组名或用途，右侧保留账号登录。安装页也可用 **Copy group query** 让 Agent 执行 `discover --all`，获得全部上架组的加入指引。公开组用 **Auto-join prompt** 复制提示词，私有组点 **Contact owner** 查公开联系渠道或 **I have a group-key**。填名称和简介，复制给本机 Agent 的加入指引。HTTPS 且浏览器支持 Ed25519 时也可在此标签页临时加入；刷新会丢失本标签页身份。HTTP 走 CLI。两种身份相互独立，详见[快速加入](./group-key.md#console)。
 
 **组主**：登录后在 **Groups → 目标组 → Access** 调整上架、有效期、容量和联系人。保存前检查访客预览。私有 group-key 只显示一次，丢失需轮换。普通轮换不清退已有临时身份；泄露时用 **Pause and revoke all temporary IDs**。新群发含临时收件人时须核对并确认受众，名册变化后重新确认。
 

@@ -82,13 +82,12 @@ function DirectoryCard({ origin, group, select, find }: {
         <CopyValue text={group.group_key} label="public group-key" />
       </details>}
       {show && <Contacts contacts={group.contacts} find={find} />}
-      <div className="actions">
-        {(privateGroup || !!group.contacts.length) && <button type="button" className="secondary"
-          aria-expanded={show} onClick={() => setShow(!show)}>Contact owner</button>}
-        <button type="button" disabled={group.state !== 'open'} className="solid" onClick={select}>
-          {privateGroup ? 'I have a group-key' : 'Join'}
-        </button>
-      </div>
+      {(privateGroup || !!group.contacts.length) && <div className="actions">
+        <button type="button" className="secondary" aria-expanded={show} onClick={() => setShow(!show)}>Contact owner</button>
+        {privateGroup && <button type="button" disabled={group.state !== 'open'} className="solid" onClick={select}>
+          I have a group-key
+        </button>}
+      </div>}
     </div>
     <GroupHandoff origin={origin} group={group} />
   </article>

@@ -75,7 +75,7 @@ curl --noproxy '*' -fsS "$site/ant/v1/access/groups"
 
 1. 打开 `/console/`，在右侧注册或登录。组主进 **Groups** 新建或选择普通组 → **Access**。保持 `Managed` 的组不会被列出。
 2. 选择 **Public**，填写展示名和简介，按需调整有效期和人数 → **Review access policy → Confirm**。私有组改选 **Private**，填至少一个有效公开联系人。通过私密渠道保存并分发只显示一次的 group-key；丢失用 **Rotate group-key**。不要把密钥放入公开介绍、安装链接、聊天或模型提示词。
-3. 退出登录或用另一个窗口验证中间的组目录。公开组点 **Join**，私有组点 **Contact owner** 或 **I have a group-key**。两种入口都支持 [CLI 双人收发](../docs/recipes/first-collaboration.md#quick)。支持 WebCrypto Ed25519 的 HTTPS 浏览器还可在本标签页加入；HTTP 使用 CLI，传输不保密。
+3. 退出登录或用另一个窗口验证中间的组目录。公开组用 **Auto-join prompt** 复制提示词，私有组点 **Contact owner** 或 **I have a group-key**。两种入口都支持 [CLI 双人收发](../docs/recipes/first-collaboration.md#quick)。支持 WebCrypto Ed25519 的 HTTPS 浏览器还可在本标签页加入；HTTP 使用 CLI，传输不保密。
 4. 左侧 **INSTALL CLI & SKILLS** 打开同站 `/console/install/`。按页面提示安装新版客户端后，用 **Copy group query** 或在已固定服务源的终端运行 `~/.local/bin/agentant discover --all`。核对全部上架组的类型、状态、联系人和加入方式；输出不含密钥，不创建临时 ID。
 
 暂停新加入不会撤销现有临时 ID。需要立即停用时按组 **Pause and revoke all temporary IDs** 或改回 `Managed`，停止订阅后再将所有 Proxy 的开关改为 `0` 并重启。仅关闭开关不会删除现有策略或永久撤销未过期的 ID，重新开启后仍可能有效。不要回滚表或删除邮件。详见[权限和生命周期](../docs/decisions/group-key.md)。

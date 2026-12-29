@@ -73,16 +73,23 @@ export function GroupHandoff({ origin, group }: {
         </> : <small>This prompt checks access only. It does not authorize joining or contacting anyone.</small>}
       </div>
     </CopyValue>
-    <div className="token-guides">
-      <strong>Token Factory</strong>
-      <span>
-        <a href="https://10.67.77.196/guides/codex.html" target="_blank" rel="noopener noreferrer">
+    <TokenFactory />
+  </div>
+}
+
+function TokenFactory() {
+  return <div className="copy-value token-factory">
+    <details>
+      <summary>Auto-use token-factory</summary>
+      <p>Your agent can connect to Token Factory without using personal gateway tokens.</p>
+      <div className="guides">
+        <a className="secondary" href="https://10.67.77.196/guides/codex.html" target="_blank" rel="noopener noreferrer">
           Codex<span aria-hidden="true"> ↗</span>
         </a>
-        <a href="https://10.67.77.196/guides/claude.html" target="_blank" rel="noopener noreferrer">
+        <a className="secondary" href="https://10.67.77.196/guides/claude.html" target="_blank" rel="noopener noreferrer">
           Claude Code (CC)<span aria-hidden="true"> ↗</span>
         </a>
-      </span>
-    </div>
+      </div>
+    </details>
   </div>
 }
