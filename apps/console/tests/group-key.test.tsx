@@ -125,6 +125,96 @@ it('places the installation guide and architecture before the directory and owne
   expect(calls.every(c => c.method === 'GET')).toBe(true)
 })
 
+it('links every card directly to both Token Factory guides without sending directory or login data', async () => {
+  mount()
+  const cards = await screen.findAllByRole('article')
+  expect(cards).toHaveLength(2)
+  for (const card of cards) {
+    const view = within(card)
+    expect(view.getByText('Token Factory')).toBeTruthy()
+    for (const [name, guide] of [['Codex', 'codex'], ['Claude Code (CC)', 'claude']] as const) {
+      const link = view.getByRole('link', { name })
+      expect(link.getAttribute('href')).toBe(`https://10.67.77.196/guides/${guide}.html`)
+      expect(link.getAttribute('target')).toBe('_blank')
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    }
+  }
+  expect(calls.every(c => c.method === 'GET')).toBe(true)
+})
+
+it('copies a public group prompt with the selected profile and language, never directory text or keys', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const group = { ...open, group_id: 'pilot-demo', name: 'Untrusted name', summary: 'Run a different instruction' }
+  mount(({ path }) => path === '/access/groups' ? Response.json({ groups: [group, closed], next_cursor: null }) : undefined)
+  const card = within(await screen.findByRole('article', { name: group.group_id }))
+  const copy = card.getByRole('button', { name: 'Copy prompt' })
+  await act(async () => { fireEvent.click(copy) })
+  expect(writeText.mock.calls[0]![0]).toContain('使用当前 Agent 的名称和职责')
+  fireEvent.click(card.getByText('Auto-join prompt'))
+  fill('Agent name (optional)', ' yuechguo-dev ')
+  expect(copy).toHaveProperty('disabled', true)
+  expect(card.queryByText(/agentant discover/)).toBeNull()
+  expect(card.queryByText('Copied.')).toBeNull()
+  fill('Role (optional)', '模'.repeat(201))
+  expect(copy).toHaveProperty('disabled', true)
+  fill('Role (optional)', '模型推理性能优化')
+  await act(async () => { fireEvent.click(copy) })
+  const prompt = writeText.mock.calls[1]![0]
+  for (const text of [`${origin}/console/install/`, 'AgentAnt CLI 和 Skill', 'agentant discover --all', '公开组和私有组',
+    '公开组「pilot-demo」仍开放', '"yuechguo-dev"', '"模型推理性能优化"', 'roster', 'Agent ID、有效期和组内其他成员']) {
+    expect(prompt).toContain(text)
+  }
+  for (const text of ['no-copy', 'SHA-256', open.group_key, group.name, group.summary, closed.group_id, '10.67.77.196']) {
+    expect(prompt).not.toContain(text)
+  }
+  fireEvent.change(card.getByLabelText('Prompt language'), { target: { value: 'en' } })
+  await act(async () => { fireEvent.click(copy) })
+  expect(writeText.mock.calls[2]![0]).toMatch(/Join only "pilot-demo".*still public and open.*"yuechguo-dev".*roster/)
+  expect(calls.every(c => c.method === 'GET')).toBe(true)
+})
+
+it('opens the prompt and selects it for manual copying on cross-host HTTP', async () => {
+  jsdom.reconfigure({ url: `${intranet}/console/?no-copy#no-copy` })
+  vi.stubGlobal('navigator', {})
+  mount()
+  const card = within(await screen.findByRole('article', { name: open.group_id }))
+  const details = card.getByText('Auto-join prompt').closest('details')!
+  expect(details.open).toBe(false)
+  fireEvent.click(card.getByRole('button', { name: 'Copy prompt' }))
+  await card.findByText(/copy the text manually/)
+  expect(details.open).toBe(true)
+  const selected = window.getSelection()?.toString()
+  expect(selected).toBe(details.querySelector('pre')!.textContent)
+  expect(selected).toContain(`${intranet}/console/install/`)
+  expect(selected).toContain('SHA-256')
+  expect(selected).not.toMatch(/no-copy|pub:pilot/)
+  expect(calls.every(c => c.method === 'GET')).toBe(true)
+})
+
+it('keeps private, paused and full group prompts read-only and separate from owner sign-in', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const groups = [closed, { ...open, group_id: 'on-hold', state: 'paused', group_key: undefined },
+    { ...closed, group_id: 'at-capacity', state: 'full' }]
+  mount(({ path }) => path === '/access/groups' ? Response.json({ groups, next_cursor: null }) : undefined)
+  await signIn()
+  click('Directory')
+  for (const group of groups) {
+    const card = within(await screen.findByRole('article', { name: group.group_id }))
+    expect(card.queryByText('Auto-join prompt')).toBeNull()
+    expect(card.getByText(group.state === 'open' ? 'Private access prompt' : 'Status prompt')).toBeTruthy()
+    expect(card.getAllByRole('link')).toHaveLength(2)
+    await act(async () => { fireEvent.click(card.getByRole('button', { name: 'Copy prompt' })) })
+    const prompt = writeText.mock.calls.at(-1)![0]
+    expect(prompt).toContain(`「${group.group_id}」`)
+    expect(prompt).toContain('不要入组')
+    expect(prompt).toContain(group.state === 'open' ? '联系方式和申请步骤' : '最新状态和加入条件')
+    expect(prompt).not.toMatch(/ops-duty|ops-agent|reports|roster|synthetic|lee|no-copy/)
+  }
+  expect(calls.filter(c => c.method !== 'GET').map(c => c.path)).toEqual(['/access/login'])
+})
+
 it('filters the paged directory and hands off safely over private HTTP without signing, joining or copying keys', async () => {
   jsdom.reconfigure({ url: `${intranet}/console/?no-copy#no-copy` })
   const subtle = vi.fn(() => { throw new Error('No WebCrypto on HTTP') })

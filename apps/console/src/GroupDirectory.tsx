@@ -4,6 +4,8 @@ import type { GroupSite } from './access'
 import { explain } from './api'
 import { browserCandidate, prepareBrowserJoin, type BrowserGuest } from './browserJoin'
 import { ReadState, useRead } from './controls'
+import { CopyValue } from './CopyValue'
+import { GroupHandoff } from './GroupHandoff'
 import { profile, type Contact, type GroupCard, type Profile } from './groupProtocol'
 import { Icon } from './Icon'
 import './groupAccess.css'
@@ -29,30 +31,6 @@ export function Dialog({ title, close, children }: { title: string; close: () =>
     <h2 id={id}>{title}</h2>
     {children}
   </dialog>
-}
-
-export function CopyValue({ text, label }: { text: string; label: string }) {
-  const value = useRef<HTMLPreElement>(null)
-  const [feedback, setFeedback] = useState('')
-  useEffect(() => setFeedback(''), [text])
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setFeedback('Copied.')
-    } catch {
-      if (!value.current) return
-      value.current.focus()
-      window.getSelection()?.selectAllChildren(value.current)
-      setFeedback('Select and copy the text manually.')
-    }
-  }
-  return <div className="copy-value">
-    <pre ref={value} tabIndex={0} dir="ltr" translate="no">{text}</pre>
-    <div className="row">
-      <button type="button" className="secondary" onClick={copy}>Copy {label}</button>
-      {feedback && <small role="status">{feedback}</small>}
-    </div>
-  </div>
 }
 
 export function Contacts({ contacts, find }: { contacts: Contact[]; find?: (id: string) => void }) {
@@ -91,8 +69,8 @@ export function GroupSummary({ group }: { group: GroupCard }) {
   </>
 }
 
-function DirectoryCard({ group, select, find }: {
-  group: GroupCard; select: () => void; find: (group: string) => void
+function DirectoryCard({ origin, group, select, find }: {
+  origin: string; group: GroupCard; select: () => void; find: (group: string) => void
 }) {
   const [show, setShow] = useState(false)
   const privateGroup = group.mode === 'private'
@@ -112,6 +90,7 @@ function DirectoryCard({ group, select, find }: {
         </button>
       </div>
     </div>
+    <GroupHandoff origin={origin} group={group} />
   </article>
 }
 
@@ -155,7 +134,7 @@ export function GroupDirectory({ site, joined, account = false }: Props & { acco
     </div>
     <ReadState read={list} />
     {groups && (groups.length ? <div className="directory-grid">
-      {groups.map(group => <DirectoryCard group={group} key={group.group_id} select={() => choose(group)}
+      {groups.map(group => <DirectoryCard origin={site.origin} group={group} key={group.group_id} select={() => choose(group)}
         find={id => { setSearch(id); setMode('Public'); input.current?.focus() }} />)}
     </div> : <div role="status" className="panel empty">
       <Icon name="globe" />
