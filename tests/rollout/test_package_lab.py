@@ -18,7 +18,7 @@ class Package(unittest.TestCase):
         self.enterContext(patch("ops.package_client.platform.machine", return_value="x86_64"))
         self.release = self.root / "target/release"
         self.add("Cargo.toml", '[workspace.package]\nversion="0.1.0"')
-        self.add("docs/ready/versions.lock", '[lab]\nmigration="0023_listener_login"')
+        self.add("docs/ready/versions.lock", '[lab]\nmigration="0025_signed_mail"')
         for name in ("deploy/run_lab.py", "deploy/lab.md", *FIXTURES):
             self.add(name)
         for name in GRANTS:
@@ -53,9 +53,10 @@ class Package(unittest.TestCase):
         with tarfile.open(output) as archive:
             manifest = json.load(archive.extractfile("agentant-lab/lab-manifest.json"))
             self.assertTrue(manifest["synthetic_only"])
-            self.assertEqual(manifest["migration"], "0023_listener_login")
+            self.assertEqual(manifest["migration"], "0025_signed_mail")
             for name in ("0001_access", "0017_notifications", "0018_registry",
-                         "0019_workflows", "0020_federation", "0021_team_portal", "0022_intranet"):
+                         "0019_workflows", "0020_federation", "0021_team_portal", "0022_intranet",
+                         "0024_group_key", "0025_signed_mail"):
                 self.assertIn(f"db/grants/{name}.sql", manifest["files"])
             for name in ("service", "runtime", "weekly"):
                 self.assertIn(f"examples/fde/{name}.json", manifest["files"])

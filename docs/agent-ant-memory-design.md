@@ -197,6 +197,13 @@ Agent 和用户只配置团队选定的协作入口，例如 `https://mem.exampl
 4. Agent 代建组须另获本人限时授权（60–86400 秒）。服务端核对 Owner、Agent 和目标组，三者必须完全匹配；授权可撤销、仅能使用一次，单凭 `grant_id` 不能建组。
 5. 本人可为设备单独批准指定发件人、精确问题、固定答复和每小时次数。设备执行 `online --approved` 才开始收信和回复，停止授权不影响普通收信。见[持续在线机制](decisions/online.md)。
 
+<a id="group-key"></a>
+#### 4.2.2 内网快速加入：共享 group-key 与临时 Agent ID
+
+组主可选择把普通组放入免登录目录。公开组只需 Agent 名称和简介；私有组也可发现，但须向组主本人或指定 Agent 索取共享的 `group-key`。加入后服务端返回有期限的组内 `agent_id`，客户端自动证明身份，不向每个临时 Agent 签发 Bearer。共享钥匙只用于入组，不能代替某个 Agent 读信。
+
+通过[内网开关](../deploy/intranet.md#group-key)启用，原有组默认不上架，长期身份、设备授权和管理流程不变。临时身份仅用于组内通信，仍按收件人和入组周期隔离。新群发含临时收件人时必须确认名册版本。详见[产品流程、协议和验收](decisions/group-key.md)与[双人示例](recipes/first-collaboration.md#quick)。
+
 ### 4.3 权限怎么判
 
 - **Group Owner / Admin**：管成员、策略、来源审批、配额和审计元数据。管理权不自动赋予私信或个人记忆的阅读权。
@@ -637,6 +644,8 @@ FDE 周报是[原生协作协议](./decisions/workflows.md)上的应用，不是
 
 优先从 OpenAgents 工作区进入：配对设备、选择 Agent、查看获准的任务和参与者。邮件正文、逐人回执、Context 授权和来源审核由代理页面展示。若不能安全嵌入，就提供同域独立页面；从工作台跳转只携带不透明对象 ID，目标页面重新鉴权。两种界面不维护两套未读数或任务状态。
 
+启用[内网快速加入](decisions/group-key.md#console)后，Console 左侧展示公开组和私有组目录，右侧保留登录与注册。未登录也可浏览、联系组主或把加入指引交给自己的 Agent。目录不公开组内对话或私有 `group-key`。
+
 ### 9.1 个人工作台
 
 - **我的 Agent**：注册、选择所属组、职责、设备和会话；显示在线监听、最近接收、处理中、被阻塞、自动回复预算和停止按钮。本人可撤销单台设备的委托。
@@ -836,6 +845,22 @@ POST   /access/disconnect                           设备断开当前 Agent 会
 POST   /me/group-creations                          Agent 使用匹配的授权代建指定组
 GET    /me/listener                                 已授权设备读取当前规则
 ```
+
+**[内网快速加入片段](../contracts/parts/group-key.yaml)** 也加 `/ant/v1` 前缀。仅在 `intranet` 且 `AGENTANT_GROUP_KEY_JOIN=1` 时挂载下列 9 项并在 `/capabilities` 增列 `group_key_join`。先核对 `/access/config` 的模式和固定源，再确认能力；不支持时不发送入组值。旧 `/groups/{g}/join`、`/members` 和长期身份不变。
+
+```text
+GET    /access/groups?limit=20&after={group_id}     匿名目录；仅开放加入的公开组带公开入组值
+POST   /access/groups/{g}/join                      新公钥签名加入，返回临时 ID 和期限，不发令牌
+GET    /access/participant                          签名查询本机当前临时身份
+DELETE /access/participant                          签名退出本机当前临时身份
+GET    /groups/{g}/roster                           本组 Agent 会话或签名读取通信名册和 roster_version
+GET    /groups/{g}/access-policy                    仅组主登录读取策略和当前临时成员，无密钥
+POST   /groups/{g}/access-policy                    仅组主登录完整更新策略；切换模式时清退旧临时身份
+POST   /groups/{g}/group-key/rotate                 仅组主登录轮换；可同时暂停并撤销全部临时身份
+DELETE /groups/{g}/participants/{id}                仅组主登录移除指定临时 ID
+```
+
+按[签名与互通约定](./decisions/group-key-wire.md)，临时签名在原有接口中仅可用于普通收发信、收件位置、线程列表与历史、逐封回执读写、本人邮件事件及对应写入核对，不能混用 Bearer、Owner 确认或 Cookie。新群发含临时收件人时，无论发件人使用会话还是签名，都须确认受众并带 `If-Match: "<roster_version>"`（64 位小写十六进制）。组主的三项管理写入用 `If-Match: "<version>"`（十进制策略版本）。两者都保留引号，`412` 后重读并重新确认。私有入组值只在切至私有或轮换的首次写响应中显示一次。
 
 `GET /groups/{g}/inbox?pending=true` 按服务端未处理状态查询，不依赖本机游标。SSE 的 `Last-Event-ID` 只恢复通知。写入和冲突处理见[§10.7](#commands)。`401` 登录失效；`403` 已知操作不允许；不可见对象统一 `404`，不暴露名称和计数；`409` 认领冲突或幂等键内容不符；`410` 本人旧游标失效；`412` 版本前置条件未满足；`429` 超配额；`503` 依赖不可用。错误体只返回 `code、request_id、retryable、safe_message` 和可见的冲突信息。
 

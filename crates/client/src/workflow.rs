@@ -20,6 +20,7 @@ pub enum Resource<'a> {
     Tasks(Option<&'a str>),
     Task(&'a str),
     Consultation(&'a str, &'a str),
+    Threads(Option<&'a str>),
     Thread(&'a str, Option<&'a str>),
     Receipts(&'a str),
     Processing(&'a str, Uuid, NonZeroU64),
@@ -176,6 +177,7 @@ impl<'a> Resource<'a> {
                 .param("limit", Some("50")),
             Task(t) => get("tasks", vec!["tasks", t]),
             Consultation(t, id) => get("tasks", vec!["tasks", t, "consultations", id]),
+            Threads(after) => get("conversation_history", vec!["threads"]).param("after", after),
             Thread(id, after) => {
                 get("receipts", vec!["threads", id, "messages"]).param("after", after)
             }
@@ -356,6 +358,9 @@ pub(crate) fn has_secret(value: &Value) -> bool {
                     | "api-key"
                     | "credential"
                     | "credentials"
+                    | "group_key"
+                    | "private_key"
+                    | "signature-input"
                     | "access_token"
                     | "refresh_token"
                     | "owner_token"
@@ -413,7 +418,11 @@ impl Client {
             (false, Some(_)) => Err(Error::InvalidInput(
                 "unexpected Owner proof for this operation",
             )),
-            (true, Some(login)) if login.origin == self.origin && login.bearer != self.bearer => {
+            (true, Some(login))
+                if self.temporary.is_none()
+                    && login.origin == self.origin
+                    && login.bearer != self.bearer =>
+            {
                 let proof = login.bearer.clone().ok_or(Error::OwnerRequired)?;
                 Ok(Self {
                     owner_proof: Some(proof),
@@ -477,6 +486,7 @@ impl Client {
         let value = client.read_object(req).await?;
         let valid = match resource {
             Resource::Task(t) => value["task_id"] == t,
+            Resource::Threads(_) => value["group_id"] == group && value["threads"].is_array(),
             Resource::Thread(id, _) => value["thread_id"] == id && value["messages"].is_array(),
             Resource::Receipts(id) => value["message_id"] == id && value["receipts"].is_array(),
             Resource::Manifest(_, id) => value["preview_id"] == id,
@@ -713,6 +723,19 @@ impl Client {
             return Err(Error::InvalidInput(
                 "expected the original canonical target",
             ));
+        }
+        if let Some(me) = self.temporary() {
+            let mail = match action {
+                "inbox_offset" => target == "inbox/offset",
+                "delivery_receipt" => target
+                    .strip_prefix("deliveries/")
+                    .and_then(|s| s.strip_suffix("/receipts"))
+                    .is_some_and(|id| Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id)),
+                _ => false,
+            };
+            if group != me.group_id || !mail {
+                return Err(Error::Authentication);
+            }
         }
         let body =
             json!({"operation":"action", "group_id":group, "action":action, "target":target});

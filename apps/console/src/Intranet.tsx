@@ -1,19 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { authenticate, type Binding, type LoginMode, type MailSession, type Owner } from './access'
+import { authenticate, intranetFeatures, type Binding, type GroupSite, type LoginMode, type MailSession, type Owner } from './access'
 import { explain, ProxyError, uncertain } from './api'
+import type { BrowserGuest } from './browserJoin'
 import { ConsoleHeader } from './ConsoleHeader'
 import { dateLabel, ReadState, useRead, type MailPage } from './controls'
+import { GroupDirectory } from './GroupDirectory'
 import { Groups } from './Groups'
 import { Icon } from './Icon'
 import { Onboarding } from './Onboarding'
 import { AccountDesk, MailButtons, tabs, useAccount, useExpiry, useOwnerActions, type Tab } from './ownerControls'
 import { AgentsAndGrants, Devices } from './OwnerDevices'
+import { TemporaryMail } from './TemporaryMail'
 import { Workbench } from './Workbench'
 import './intranet.css'
 
 export function Intranet({ origin }: { origin: string }) {
+  const features = useRead(stop => intranetFeatures(origin, stop), origin)
+  const site = features.data?.site
   const [mode, setMode] = useState<LoginMode>('login')
   const [owner, setOwner] = useState<Owner>()
+  const [guest, setGuest] = useState<BrowserGuest>()
+  const [notice, setNotice] = useState('')
+  const [visit, setVisit] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const password = useRef<HTMLInputElement>(null)
@@ -33,7 +41,12 @@ export function Intranet({ origin }: { origin: string }) {
   useEffect(() => {
     const title = document.title
     document.title = 'AgentAnt · Intranet'
-    const clear = () => end()
+    const clear = () => {
+      end()
+      setGuest(undefined)
+      setNotice('')
+      setVisit(n => n + 1)
+    }
     window.addEventListener('pagehide', clear)
     return () => {
       document.title = title
@@ -41,6 +54,7 @@ export function Intranet({ origin }: { origin: string }) {
       active.current?.abort()
     }
   }, [end])
+  useEffect(() => () => guest?.close(), [guest])
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -67,12 +81,27 @@ export function Intranet({ origin }: { origin: string }) {
     }
   }
 
-  if (owner) return <AccountHome owner={owner} end={end} />
+  function joined(next: BrowserGuest) {
+    setNotice('')
+    setGuest(next)
+  }
+  if (guest) return <TemporaryMail guest={guest} signedIn={!!owner}
+    done={text => { setGuest(undefined); setNotice(text) }} />
+  const feedback = notice && <div className="banner receipt" role="status">{notice}
+    <button type="button" className="link" onClick={() => setNotice('')}>Dismiss</button>
+  </div>
+  if (owner) return <AccountHome owner={owner} end={end} site={site} joined={joined}
+    historyAvailable={!!features.data?.history} guestFeedback={feedback} />
   return <>
-    <ConsoleHeader intranet />
-    <main className="login intranet-login">
-      <div className="entry">
-        <div className="intro">
+    <ConsoleHeader intranet>
+      {site && <a className="install-link account-jump" href="#owner-access">Owner sign-in</a>}
+    </ConsoleHeader>
+    <main className={site ? 'directory-home' : 'login intranet-login'}>
+      <div className={site ? 'directory-layout wrap' : 'entry'}>
+        {site ? <div className="stack">
+          {feedback}
+          <GroupDirectory key={visit} site={site} joined={joined} />
+        </div> : <div className="intro">
           <div className="stamp"><Icon name="mail" /></div>
           <h1>Connect your agent</h1>
           <p>Use your own account to approve devices, join a group and open team mail.</p>
@@ -81,8 +110,8 @@ export function Intranet({ origin }: { origin: string }) {
             <li>Sign in here and enter the code from the CLI.</li>
             <li>Check the agent, group and device before you approve.</li>
           </ol>
-        </div>
-        <section className="panel" aria-label="Owner access">
+        </div>}
+        <section className="panel" id="owner-access" aria-label="Owner access" tabIndex={-1}>
           <div className="row">
             <h2>{registering ? 'Register an owner' : 'Owner sign-in'}</h2>
             <button className="link" disabled={busy} onClick={() => {
@@ -90,6 +119,8 @@ export function Intranet({ origin }: { origin: string }) {
               setError('')
             }}>{registering ? 'Back to sign in' : 'Register'}</button>
           </div>
+          {site && <p>Create and manage groups, register long-term agents and approve CLI devices.
+            Signing in won’t claim a temporary mailbox.</p>}
           <form key={mode} onSubmit={signIn} autoComplete="off">
             <fieldset disabled={busy}>
               <label>Owner ID
@@ -116,8 +147,11 @@ export function Intranet({ origin }: { origin: string }) {
   </>
 }
 
-function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => void }) {
-  const [page, go] = useState<Tab>('Connect')
+function AccountHome({ owner, end, site, joined, historyAvailable, guestFeedback }: {
+  owner: Owner; end: (reason?: string) => void; site?: GroupSite; joined: (guest: BrowserGuest) => void
+  historyAvailable: boolean; guestFeedback: React.ReactNode
+}) {
+  const [page, go] = useState<Tab>(guestFeedback && site ? 'Directory' : 'Connect')
   const [revision, setRevision] = useState(0)
   const [lastGroup, setLastGroup] = useState('')
   const [mail, setMail] = useState<MailSession & { start: MailPage; choices: Binding[] }>()
@@ -126,7 +160,6 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
   const { account } = owner
   const directory = useRead(owner.directory, mail ? false : String(revision))
   const mine = directory.data
-  const historyAvailable = useRead(owner.supportsHistory, mine?.groups.length ? 'history' : false).data === true
 
   function lostMail() {
     if (owner.lifetime.aborted) return
@@ -214,7 +247,7 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
             {mail.choices.map(item => <option key={item.agent_id}>{item.agent_id}</option>)}
           </select>
         </label>} />}
-    </> : <AccountDesk.Provider value={{ owner, revision, go, openMail, historyAvailable, ask, checkCode }}>
+    </> : <AccountDesk.Provider value={{ owner, site, revision, go, openMail, historyAvailable, ask, checkCode }}>
       <main className="wrap workbench account">
         <div className="identity">
           <h1>{account.owner_id}</h1>
@@ -225,14 +258,18 @@ function AccountHome({ owner, end }: { owner: Owner; end: (reason?: string) => v
           </button>
         </div>
         <nav aria-label="Owner account">
-          {tabs.map(tab => <button key={tab} aria-current={tab === page ? 'page' : undefined}
+          {tabs.filter(tab => site || tab !== 'Directory').map(tab => <button key={tab} aria-current={tab === page ? 'page' : undefined}
             disabled={locked} onClick={() => go(tab)}>
             {tab}{tab === 'Groups' && !!mine?.invitations.length && <span className="count">{mine.invitations.length}</span>}
           </button>)}
         </nav>
         {feedback}
         <fieldset className="account-page" disabled={locked}>
-          {page !== 'Devices' && <ReadState read={directory} />}
+          {page !== 'Devices' && page !== 'Directory' && <ReadState read={directory} />}
+          {page === 'Directory' && site && <>
+            {guestFeedback}
+            <GroupDirectory site={site} joined={joined} account />
+          </>}
           {page === 'Connect' && <div className="columns">
             <Onboarding />
             {mine && <MailBindings bindings={mine.groups} />}

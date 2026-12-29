@@ -5,7 +5,7 @@ pub mod contexts;
 pub mod experts;
 pub mod flow;
 mod identity;
-pub use identity::access;
+pub use identity::{access, quick};
 pub mod ingest;
 pub mod jobs;
 pub mod knowledge;
@@ -16,6 +16,7 @@ mod queries;
 pub mod receipts;
 pub mod registry;
 mod signals;
+mod signed;
 pub mod tasks;
 pub mod workflows;
 
@@ -61,7 +62,9 @@ impl Database {
                     'public.readable_assets'::regclass, 'public.readable_contexts'::regclass,
                     'public.live_registry'::regclass, 'public.workflow_runs'::regclass,
                     'public.runtime_grants'::regclass, 'public.federated_subjects'::regclass,
-                    'public.team_join_requests'::regclass, 'public.intranet_devices'::regclass
+                    'public.team_join_requests'::regclass, 'public.intranet_devices'::regclass,
+                    'public.current_communication_bindings'::regclass,
+                    'public.signed_request_nonces'::regclass
                FROM event_outbox LIMIT 0",
         )
         .persistent(false)
@@ -82,6 +85,13 @@ impl Database {
         snapshot: bool,
     ) -> Result<(Tx, VerifiedView)> {
         let mut tx = self.0.begin().await.map_err(db_error)?;
+        if let Some(fingerprint) = key.signer() {
+            if support || snapshot {
+                return Err(Error::Forbidden);
+            }
+            let view = signed::lock_binding(&mut tx, fingerprint).await?;
+            return Ok((tx, view));
+        }
         if snapshot {
             // A bootstrap must not combine a task from one revision with
             // another revision's assignments, counts or notification position.

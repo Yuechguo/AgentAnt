@@ -21,7 +21,7 @@ GROUP = "mlse-team"
 TEAM = "/me/team/" + GROUP
 
 
-class Intranet(PersistentCluster, unittest.TestCase):
+class IntranetSite(PersistentCluster):
     def setUp(self):
         super().setUp()
         self.migrate("intranet")
@@ -30,15 +30,20 @@ class Intranet(PersistentCluster, unittest.TestCase):
         self.origin = "https://team.example.invalid"
         self.tls = None
         self.password = secrets.token_hex(16)
-        _, self.port = self.lab.proxy(AGENTANT_DATABASE_URL=self.db_url(), AGENTANT_INTRANET_ORIGIN=self.origin)
+        self.port = self.new_proxy()
 
-    def call(self, path, data=None, auth=None, *, method=None, key=None, status=None, extra=None):
+    def new_proxy(self):
+        _, port = self.lab.proxy(AGENTANT_DATABASE_URL=self.db_url(), AGENTANT_INTRANET_ORIGIN=self.origin,
+                                 AGENTANT_GROUP_KEY_JOIN="1" if self.group_key else "0")
+        return port
+
+    def call(self, path, data=None, auth=None, *, method=None, key=None, status=None, extra=None, port=None):
         method = method or ("GET" if data is None else "POST")
         headers = {"Origin": self.origin}
         if self.tls:
-            conn = HTTPSConnection("localhost", self.port, context=self.tls, timeout=12)
+            conn = HTTPSConnection("localhost", port or self.port, context=self.tls, timeout=12)
         else:
-            conn = HTTPConnection("127.0.0.1", self.port, timeout=12)
+            conn = HTTPConnection("127.0.0.1", port or self.port, timeout=12)
             if self.origin.startswith("https://"):  # Direct proxy tests simulate the TLS terminator.
                 headers["X-AgentAnt-Ingress"] = "intranet"
         if auth:
@@ -97,7 +102,29 @@ class Intranet(PersistentCluster, unittest.TestCase):
         self.assertEqual(self.decide(owner, ticket, action), {"status": "approved"})
         return self.redeem(ticket)
 
+    def tls_gateway(self, stack):
+        ca, key = self.root / "ca.pem", self.root / "ca.key"
+        csr = self.root / "server.csr"
+        ec = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes")
+        self.program("openssl", "req", *ec, "-x509", "-days", "1", "-subj", "/CN=Disposable CA",
+                     "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", key, "-out", ca)
+        ca.chmod(0o644)  # The CLI rejects a group-writable trust anchor even with umask 0002.
+        self.program("openssl", "req", *ec, "-new", "-subj", "/CN=localhost",
+                     "-addext", "subjectAltName=DNS:localhost", "-addext", "extendedKeyUsage=serverAuth",
+                     "-keyout", self.root / "server.key", "-out", csr)
+        self.program("openssl", "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", key,
+                     "-CAcreateserial", "-copy_extensions", "copy", "-days", "1",
+                     "-out", self.root / "fullchain.pem")
+        self.port = self.services(stack, intranet="https")
+        self.origin = f"https://localhost:{self.port}"
+        self.tls = ssl.create_default_context(cafile=ca)
+        return {"AGENTANT_TRUSTED_ORIGIN": self.origin, "AGENTANT_CA_FILE": str(ca)}
+
+
+class Intranet(IntranetSite, unittest.TestCase):
     def test_separate_realm_passwords_admission_and_browser_logout(self):
+        self.assertNotIn("group_key_join", self.call("/capabilities")["features"])
+        self.call("/access/groups", status=404)
         self.assertEqual(self.sql("SELECT count(*) FROM people"), "0")
         self.assertEqual(self.sql("SELECT count(*) FROM login_proofs"), "0")
         self.assertEqual(self.ticket("session", "fde", ok=False), "")
@@ -269,24 +296,6 @@ class Intranet(PersistentCluster, unittest.TestCase):
             with conn.getresponse() as reply:
                 self.assertEqual(reply.status, 200)
                 self.assertEqual(json.loads(reply.read()), config)
-
-    def tls_gateway(self, stack):
-        ca, key = self.root / "ca.pem", self.root / "ca.key"
-        csr = self.root / "server.csr"
-        ec = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes")
-        self.program("openssl", "req", *ec, "-x509", "-days", "1", "-subj", "/CN=Disposable CA",
-                     "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", key, "-out", ca)
-        ca.chmod(0o644)  # The CLI rejects a group-writable trust anchor even with umask 0002.
-        self.program("openssl", "req", *ec, "-new", "-subj", "/CN=localhost",
-                     "-addext", "subjectAltName=DNS:localhost", "-addext", "extendedKeyUsage=serverAuth",
-                     "-keyout", self.root / "server.key", "-out", csr)
-        self.program("openssl", "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", key,
-                     "-CAcreateserial", "-copy_extensions", "copy", "-days", "1",
-                     "-out", self.root / "fullchain.pem")
-        self.port = self.services(stack, intranet="https")
-        self.origin = f"https://localhost:{self.port}"
-        self.tls = ssl.create_default_context(cafile=ca)
-        return {"AGENTANT_TRUSTED_ORIGIN": self.origin, "AGENTANT_CA_FILE": str(ca)}
 
     @unittest.skipUnless(shutil.which("nginx"), "real intranet gateways require nginx")
     def test_two_cli_devices_over_http_then_reconnect_over_tls_with_same_data(self):

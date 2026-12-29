@@ -15,7 +15,7 @@ from sandbox import BIN, ROOT, clean_env
 
 class Install(unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(TemporaryDirectory(dir="/tmp"))).resolve()
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.exe = self.home / ".local/bin/agentant"
         self.env = {**clean_env(self.home), "AGENTANT_URL": "not-an-origin",
                     "AGENTANT_TOKEN": "must-not-be-read"}

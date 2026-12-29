@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import type { Directory } from './access'
+import { AccessPanel } from './AccessPanel'
 import { IdField, ReadState, useRead } from './controls'
+import { supportGroup } from './groupProtocol'
 import { AgentChoice, MailButtons, OwnerForm, useAccount } from './ownerControls'
 
 export function Groups({ directory, initialGroup }: { directory?: Directory; initialGroup: string }) {
-  const { owner, ask, go } = useAccount()
+  const { owner, site, ask, go } = useAccount()
   const [selection, select] = useState(initialGroup)
   if (!directory) return null
   const { memberships, agents, invitations } = directory
@@ -22,11 +24,13 @@ export function Groups({ directory, initialGroup }: { directory?: Directory; ini
         <div className="subpanel">
           <OwnerForm label="Create group" save={({ group }) => ask({
             title: 'Create a group?',
-            detail: `Create ${group} with ${owner.account.owner_id} as group owner. No agent is bound yet.`,
+            detail: `Create ${group} with ${owner.account.owner_id} as group owner. No agent is bound yet.` +
+              (site ? ' It starts managed and unlisted. Configure quick joining separately in Access.' : ''),
             async send() {
               await owner.createGroup(group!)
               select(group!)
-              return `Created ${group}. Bind an agent to start collaborating.`
+              return site ? `Created ${group}. Use Access to list it or bind a registered agent.` :
+                `Created ${group}. Bind an agent to start collaborating.`
             },
           })}>
             <IdField name="group" label="New group name" />
@@ -85,7 +89,7 @@ export function Groups({ directory, initialGroup }: { directory?: Directory; ini
 function Membership({ directory, membership }: {
   directory: Directory; membership: Directory['memberships'][number]
 }) {
-  const { owner, ask, go } = useAccount()
+  const { owner, site, ask, go } = useAccount()
   const group = membership.group_id
   const admin = membership.role === 'owner'
   const bound = directory.groups.filter(item => item.group_id === group)
@@ -131,6 +135,7 @@ function Membership({ directory, membership }: {
           })}>Leave group</button>}
       </div>
     </section>
+    {admin && site && !supportGroup(group) && <AccessPanel group={group} site={site} />}
     {admin && <Team group={group} />}
   </>
 }

@@ -8,7 +8,10 @@ info:
     Use the original Idempotency-Key to resolve uncertain commands. Owner commands
     are keyed by Owner and action, agent commands by their original scope and target.
     Login and logout cannot be resolved. Credentials are never returned on replay,
-    in a resolution or in an error. Never send credentials over non-loopback plaintext HTTP.
+    in a resolution or in an error. Never send credentials over non-loopback
+    plaintext HTTP except in intranet mode with the same restricted private
+    IPv4 origin explicitly selected at both ends. Signatures provide neither
+    confidentiality nor response integrity over HTTP.
     An operation requiring Owner confirmation also needs X-Owner-Authorization:
     Bearer <login> for that Agent's Owner, in addition to its Agent session.
     Discover features before use. Availability is not an authorization or an opt-in.
@@ -18,6 +21,25 @@ servers:
   - url: http://127.0.0.1:8787
 security:
   - syntheticBearer: []
+# The base alone is Bearer-only for mail. The full bundle adds the intranet
+# groupSignature alternative and these conditional parameters ONLY here.
+# Mail operations owned by receipts.yaml declare their alternatives there.
+x-signed-mail:
+  send_message:
+    parameters:
+      - &publicKey {$ref: '#/components/parameters/SigningKey'}
+      - &input {$ref: '#/components/parameters/SignatureInput'}
+      - &signature {$ref: '#/components/parameters/Signature'}
+      - &digest {$ref: '#/components/parameters/ContentDigest'}
+      - {$ref: '#/components/parameters/RosterMatch'}
+    requestSchema: {$ref: '#/components/schemas/SignedSendMessage'}
+  inbox:
+    parameters: [*publicKey, *input, *signature]
+  events:
+    parameters: [*publicKey, *input, *signature]
+  resolve:
+    parameters: [*publicKey, *input, *signature, *digest]
+    requestSchema: {$ref: '#/components/schemas/SignedMailOperation'}
 paths:
   /healthz:
     get:
@@ -50,6 +72,12 @@ paths:
     get:
       operationId: capabilities
       security: []
+      x-conditional-features:
+        group_key_join: {mode: intranet, when: AGENTANT_GROUP_KEY_JOIN=1}
+      description: |
+        The v1 sample is the base feature set. Only an intranet Proxy with
+        AGENTANT_GROUP_KEY_JOIN=1 additionally advertises group_key_join.
+        Check /access/config against the pinned origin before using this feature.
       responses:
         '200':
           description: Public protocol discovery
@@ -322,6 +350,14 @@ paths:
         or an unauthorized or invisible target, thread or parent returns 404.
         Reject the entire send if any selected target is invalid. Reusing the
         same Idempotency-Key with different content returns 409.
+
+        With group_key_join, a new group thread with any temporary recipients
+        requires explicit confirmation and If-Match: "<roster_version>" for
+        both registered and signed senders. Never silently change the audience.
+        On 412, refresh the roster and confirm again. Replays keep the original
+        condition. A temporary sender or recipient rules out task scope and
+        protected references, including inherited restrictions; reject the
+        entire send. The signed request schema only permits ordinary mail.
       parameters:
         - {$ref: '#/components/parameters/Group'}
         - {$ref: '#/components/parameters/Key'}
@@ -342,6 +378,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
         default: {$ref: '#/components/responses/Error'}
   /ant/v1/groups/{g}/inbox:
     get:
@@ -358,7 +395,8 @@ paths:
           schema: {type: boolean}
         - name: task_id
           in: query
-          description: Restrict the page to mail visible in this task.
+          description: Restrict the page to mail visible in this task. Not available to signed participants.
+          x-forbidden-for: groupSignature
           schema: {$ref: '#/components/schemas/Identifier'}
         - name: limit
           in: query
@@ -386,6 +424,9 @@ paths:
   /ant/v1/events:
     get:
       operationId: events
+      description: |
+        Signed participants may resume only their own mail notifications.
+        Cover Last-Event-ID when present. Expiry or revocation ends access.
       parameters:
         - name: Last-Event-ID
           in: header
@@ -444,6 +485,10 @@ paths:
         name and canonical target. This lookup returns only status, never result.
         To obtain a receipt, an authorized caller may repeat the original request
         with the original key and identical input within the retry window.
+
+        A signed participant may resolve only their own send_message or
+        action=delivery_receipt or inbox_offset in the bound group. No claims,
+        Owner actions, automated processing or other action targets.
       security: [{ownerBearer: []}, {syntheticBearer: []}]
       parameters:
         - {$ref: '#/components/parameters/Key'}
@@ -482,6 +527,26 @@ components:
       type: http
       scheme: bearer
       description: Expiring workload grant for a single delegated service, never an Agent or Owner session.
+    groupSignature:
+      type: apiKey
+      in: header
+      name: Signature
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      x-forbidden-headers: [Authorization, X-Owner-Authorization, Cookie]
+      x-covered-components: ['@method', '@target-uri', agentant-public-key, content-digest, idempotency-key, if-match, last-event-id]
+      x-lifetime-seconds: 60
+      description: |
+        RFC 9421 Ed25519 request proof, not an API token. Use exactly one sig1
+        label, AgentAnt-Public-Key, Signature-Input and Signature, never Bearer,
+        Owner confirmation or Cookie. Include Content-Digest for a body only.
+        Cover method, pinned external origin plus raw path and query, public
+        key, then each remaining component present in x-covered-components
+        order. Each field is single-valued. Keyid is lowercase SHA-256 hex of
+        the raw public key; nonce is fresh random lowercase hex. Unix seconds,
+        expires = created + 60. Retry with a new nonce and signature, the same
+        business conditions and Idempotency-Key. Apart from joining, require
+        a live binding to this key in this group. No fallback to another scheme.
   parameters:
     Group:
       name: g
@@ -498,6 +563,41 @@ components:
       in: header
       required: true
       schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+    SigningKey:
+      name: AgentAnt-Public-Key
+      in: header
+      required: false
+      x-required-for: groupSignature
+      schema: {$ref: '#/components/schemas/SigningKey'}
+    SignatureInput:
+      name: Signature-Input
+      in: header
+      required: false
+      x-required-for: groupSignature
+      schema: {$ref: '#/components/schemas/SignatureInput'}
+    Signature:
+      name: Signature
+      in: header
+      required: false
+      x-required-for: groupSignature
+      schema: {$ref: '#/components/schemas/Signature'}
+    ContentDigest:
+      name: Content-Digest
+      in: header
+      required: false
+      x-required-for: groupSignature
+      schema: {$ref: '#/components/schemas/ContentDigest'}
+    RosterMatch:
+      name: If-Match
+      in: header
+      required: false
+      x-required-feature: group_key_join
+      x-required-when: new-group-with-temporary-recipients
+      description: |
+        Only for a new group send, never a reply or continuation. Required
+        to confirm the exact roster if any recipient is temporary. Applies
+        to both authentication methods; omit when the feature is disabled.
+      schema: {type: string, pattern: '^"[0-9a-f]{64}"$', maxLength: 66}
   responses:
     Error:
       description: |
@@ -511,6 +611,27 @@ components:
     Identifier: {type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$'}
     UUID: {type: string, format: uuid}
     NullableUUID: {type: [string, 'null'], format: uuid}
+    SigningKey:
+      type: string
+      description: Raw 32-byte Ed25519 public key in canonical padded standard Base64.
+      pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+      maxLength: 44
+    SignatureInput:
+      type: string
+      format: agentant-signature-input
+      maxLength: 512
+      pattern: '^sig1=\("@method" "@target-uri" "agentant-public-key"(?: "content-digest")?(?: "idempotency-key")?(?: "if-match")?(?: "last-event-id")?\);created=(?:0|[1-9][0-9]{0,14});expires=[1-9][0-9]{0,14};nonce="[0-9a-f]{32}";keyid="[0-9a-f]{64}";alg="ed25519"$'
+      not: {pattern: '[\r\n]'}
+    Signature:
+      type: string
+      description: RFC 9421 signature field with one 64-byte Ed25519 signature.
+      pattern: '^sig1=:[A-Za-z0-9+/]{85}[AQgw]==:$'
+      maxLength: 95
+    ContentDigest:
+      type: string
+      description: SHA-256 of the exact request bytes, in padded standard Base64.
+      pattern: '^sha-256=:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=:$'
+      maxLength: 54
     AssetRef:
       type: object
       additionalProperties: false
@@ -813,6 +934,13 @@ components:
       then:
         properties:
           task_id: {type: 'null'}
+    SignedSendMessage:
+      $ref: '#/components/schemas/SendMessage'
+      properties:
+        target: {properties: {kind: {enum: [agent, group]}}}
+        task_id: {type: 'null'}
+        asset_refs: {maxItems: 0}
+        context_refs: {maxItems: 0}
     Accepted:
       type: object
       required: [status, message_id, thread_id]
@@ -893,6 +1021,20 @@ components:
         - {$ref: '#/components/schemas/AgentOperation'}
         - {$ref: '#/components/schemas/OwnerOperation'}
         - {$ref: '#/components/schemas/ActionOperation'}
+    SignedMailOperation:
+      oneOf:
+        - $ref: '#/components/schemas/AgentOperation'
+          properties: {operation: {const: send_message}}
+        - $ref: '#/components/schemas/ActionOperation'
+          oneOf:
+            - properties:
+                action: {const: delivery_receipt}
+                target:
+                  pattern: '^deliveries/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/receipts$'
+                  maxLength: 56
+            - properties:
+                action: {const: inbox_offset}
+                target: {const: inbox/offset}
     ActionOperation:
       type: object
       additionalProperties: false

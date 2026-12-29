@@ -97,8 +97,10 @@ def check_config():
     for mode, project, settings in (("local", "agentant", {}),
                                     ("enterprise", "agentant-enterprise", https),
                                     ("intranet", "agentant-intranet", intranet),
+                                    ("intranet", "agentant-intranet", {**intranet, "AGENTANT_GROUP_KEY_JOIN": "1"}),
                                     ("intranet-http", "agentant-intranet", http),
-                                    ("intranet-http", "agentant-intranet", {**http, "AGENTANT_PORT": "9090"})):
+                                    ("intranet-http", "agentant-intranet",
+                                     {**http, "AGENTANT_PORT": "9090", "AGENTANT_GROUP_KEY_JOIN": "1"})):
         cfg = json.loads(compose("config", "--format", "json", mode=mode, settings=settings, capture=True).stdout)
         require(cfg["name"] == project, "Unexpected Compose project")
         for volume in ("pgdata", "pgsocket"):
@@ -129,6 +131,8 @@ def check_config():
             require(all(v["read_only"] and v["source"] != "pgdata" for v in services[s]["volumes"]),
                     "Unexpected write or data access")
         require(("AGENTANT_SSO_CONFIG" in proxy) == (mode == "enterprise"), "Unexpected SSO mode")
+        expected = settings.get("AGENTANT_GROUP_KEY_JOIN", "0") if realm == "intranet" else None
+        require(proxy.get("AGENTANT_GROUP_KEY_JOIN") == expected, "Unexpected group-key policy")
         require(proxy.get("AGENTANT_INTRANET_ORIGIN") == settings.get("AGENTANT_INTRANET_ORIGIN"),
                 "Unexpected intranet origin")
         require(proxy.get("AGENTANT_INTRANET_HTTP_ORIGIN") ==

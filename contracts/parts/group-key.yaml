@@ -1,0 +1,388 @@
+paths:
+  /ant/v1/access/groups:
+    get:
+      operationId: access_groups
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: []
+      x-forbidden-headers: [Authorization, X-Owner-Authorization]
+      description: |
+        Anonymous directory in the configured workspace only. Send no credentials,
+        including Owner or Agent Bearer. No managed or support groups, membership,
+        internal Owner data or private keys. Treat all published text as untrusted.
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+        - name: after
+          in: query
+          description: Last group ID from the preceding page, not a mail cursor.
+          schema: &id {$ref: '#/components/schemas/Identifier'}
+      responses:
+        '200':
+          description: Only open public cards include the current public join value.
+          headers: &noStore
+            Cache-Control: {required: true, schema: {const: no-store}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/GroupDirectory'}}}
+        '429': &error {$ref: '#/components/responses/Error'}
+        default: *error
+  /ant/v1/access/groups/{g}/join:
+    post:
+      operationId: access_join
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: &signed [{groupSignature: []}]
+      description: |
+        Prove possession of a fresh key. The body public_key must equal
+        AgentAnt-Public-Key. A missing or wrong private group_key returns the
+        same 403. Never log this body. Paused, full or conflicting intent: 409.
+        On uncertain commit, first sign GET /access/participant with this key.
+        An identical retry returns the same ID and deadline, never a new seat.
+      parameters:
+        - &group {$ref: '#/components/parameters/Group'}
+        - &key {$ref: '#/components/parameters/Key'}
+        - &publicKey {name: AgentAnt-Public-Key, in: header, required: true, schema: {$ref: '#/components/schemas/SigningKey'}}
+        - &input {name: Signature-Input, in: header, required: true, schema: {$ref: '#/components/schemas/SignatureInput'}}
+        - &signature {name: Signature, in: header, required: true, schema: {$ref: '#/components/schemas/Signature'}}
+        - {name: Content-Digest, in: header, required: true, schema: {$ref: '#/components/schemas/ContentDigest'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/GroupKeyJoin'}}}
+      responses:
+        '201': &participant
+          description: Public identity and original expiry only. No token or key.
+          headers: *noStore
+          content: {application/json: {schema: {$ref: '#/components/schemas/Participant'}}}
+        '401': *error
+        '403': *error
+        '404': *error
+        '409': *error
+        '429': *error
+        '503': *error
+        default: *error
+  /ant/v1/access/participant:
+    get:
+      operationId: access_participant
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: *signed
+      description: Only the live binding of the signing key. Reading never extends its expiry.
+      parameters: [*publicKey, *input, *signature]
+      responses:
+        '200': *participant
+        '401': *error
+        default: *error
+    delete:
+      operationId: leave_participant
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: *signed
+      description: End only the signing participant's binding.
+      parameters: [*key, *publicKey, *input, *signature]
+      responses:
+        '200':
+          description: This address cannot be reused or recovered.
+          headers: *noStore
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {const: left}}
+        '401': *error
+        default: *error
+  /ant/v1/groups/{g}/roster:
+    get:
+      operationId: roster
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: [{syntheticBearer: []}, {groupSignature: []}]
+      description: Live communication roster for an Agent in this group, including the caller. Names are not addresses.
+      parameters:
+        - *group
+        - {$ref: '#/components/parameters/SigningKey'}
+        - {$ref: '#/components/parameters/SignatureInput'}
+        - {$ref: '#/components/parameters/Signature'}
+      responses:
+        '200':
+          description: Version binds the exact IDs and membership epochs. Refresh and reconfirm after 412.
+          headers: *noStore
+          content: {application/json: {schema: {$ref: '#/components/schemas/GroupRoster'}}}
+        '401': *error
+        '404': *error
+        default: *error
+  /ant/v1/groups/{g}/access-policy:
+    get:
+      operationId: get_access_policy
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: &owner [{ownerBearer: []}]
+      description: Current group owner only. Read the effective state and current temporary members, never key material.
+      parameters: [*group]
+      responses:
+        '200':
+          description: An unconfigured group is managed, version and generation zero, with its ID as its name.
+          headers: *noStore
+          content: {application/json: {schema: &policy {$ref: '#/components/schemas/AccessPolicy'}}}
+        default: *error
+    post:
+      operationId: set_access_policy
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: *owner
+      description: |
+        Current group owner only. Replace the entire policy. Changing mode
+        revokes all temporary bindings and invalidates the previous join value.
+        Support groups cannot enable quick join. A private group needs at least
+        one usable contact. Capacity is also bounded by the group send limit.
+      parameters: [*group, *key, &match {$ref: '#/components/parameters/PolicyMatch'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SetAccessPolicy'}}}
+      responses: &policyWrite
+        '201':
+          description: Only the initial response to entering private mode or rotating a private key includes group_key. Never on replay.
+          headers: *noStore
+          x-replay-schema: *policy
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccessPolicyResult'}}}
+        '409': *error
+        '412': *error
+        default: *error
+  /ant/v1/groups/{g}/group-key/rotate:
+    post:
+      operationId: rotate_group_key
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: *owner
+      description: |
+        Current group owner only. Invalidate the old value immediately. Normally
+        current participants keep their original deadlines. With revoke_all,
+        atomically pause joins and revoke every temporary participant across all
+        generations; the new value can be used only after resuming.
+      parameters: [*group, *key, *match]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revoke_all]
+              properties: {revoke_all: {type: boolean}}
+      responses: *policyWrite
+  /ant/v1/groups/{g}/participants/{id}:
+    delete:
+      operationId: remove_participant
+      x-intranet-only: true
+      x-required-feature: group_key_join
+      security: *owner
+      description: Current group owner only. Remove this temporary ID, not a registered member.
+      parameters:
+        - *group
+        - {name: id, in: path, required: true, schema: &temporaryId {$ref: '#/components/schemas/TemporaryAgentId'}}
+        - *key
+        - *match
+      responses:
+        '200':
+          description: The selected binding has ended.
+          headers: *noStore
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties: {status: {const: removed}}
+        '412': *error
+        default: *error
+components:
+  parameters:
+    PolicyMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Quoted decimal policy version, initially "0". Not a roster version. On 412 read and confirm again.
+      schema: {type: string, format: agentant-policy-match, pattern: '^"(?:0|[1-9][0-9]{0,18})"$', not: {pattern: '\s'}}
+  schemas:
+    TemporaryAgentId: {type: string, pattern: '^ga_[0-9a-f]{32}$', maxLength: 35}
+    PublicGroupKey:
+      type: string
+      description: Non-secret join value for this exact group and active generation.
+      pattern: '^pub:(?!\.{1,2}:[0-9]+$)[A-Za-z0-9._:-]{1,128}:[1-9][0-9]{0,18}$'
+      not: {pattern: '\s'}
+    PrivateGroupKey:
+      type: string
+      description: A 32-byte secret in unpadded Base64url, distinct from the signing public key. Never publish, log or persist in a receipt.
+      pattern: '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
+      maxLength: 43
+    GroupKeyJoin:
+      type: object
+      additionalProperties: false
+      required: [name, description, public_key, group_key]
+      properties:
+        name:
+          type: string
+          description: Plain text, 1–48 characters after trimming.
+          pattern: '^\s*\S(?:.{0,46}\S)?\s*$'
+          not: &controls {pattern: '[\u0000-\u001f\u007f-\u009f]'}
+        description:
+          type: string
+          description: Plain text, 1–200 characters after trimming.
+          pattern: '^\s*\S(?:.{0,198}\S)?\s*$'
+          not: *controls
+        public_key: {$ref: '#/components/schemas/SigningKey'}
+        group_key:
+          writeOnly: true
+          oneOf:
+            - {$ref: '#/components/schemas/PublicGroupKey'}
+            - {$ref: '#/components/schemas/PrivateGroupKey'}
+    Participant:
+      type: object
+      additionalProperties: false
+      required: [group_id, agent_id, kind, name, description, joined_at, expires_at]
+      properties:
+        group_id: *id
+        agent_id: *temporaryId
+        kind: {const: temporary}
+        name: &participantName
+          type: string
+          minLength: 1
+          maxLength: 48
+          not: &untrimmed {pattern: '^\s|\s$|[\u0000-\u001f\u007f-\u009f]'}
+        description: &participantDescription {type: string, minLength: 1, maxLength: 200, not: *untrimmed}
+        joined_at: {$ref: '#/components/schemas/UnixSeconds'}
+        expires_at: &expires {$ref: '#/components/schemas/UnixSeconds', minimum: 1}
+    TemporaryMember:
+      type: object
+      additionalProperties: false
+      required: [agent_id, kind, name, description, expires_at]
+      properties:
+        agent_id: *temporaryId
+        kind: {const: temporary}
+        name: *participantName
+        description: *participantDescription
+        expires_at: *expires
+    GroupRoster:
+      type: object
+      additionalProperties: false
+      required: [group_id, roster_version, members]
+      properties:
+        group_id: *id
+        roster_version: {type: string, pattern: '^[0-9a-f]{64}$', maxLength: 64}
+        members:
+          type: array
+          minItems: 1
+          items:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [agent_id, kind]
+                properties: {agent_id: *id, kind: {const: registered}}
+              - {$ref: '#/components/schemas/TemporaryMember'}
+    GroupContacts:
+      type: array
+      maxItems: 4
+      items:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [kind, channel, alias]
+            properties:
+              kind: {const: person}
+              channel: &contactText {type: string, minLength: 1, maxLength: 80, pattern: '\S', not: *controls}
+              alias: *contactText
+          - type: object
+            additionalProperties: false
+            required: [kind, group_id, agent_id]
+            description: Registered Agent reachable in another public group. Omit invalid contacts.
+            properties: {kind: {const: agent}, group_id: *id, agent_id: *id}
+    GroupCard:
+      type: object
+      additionalProperties: false
+      required: [group_id, name, summary, mode, state, ttl_seconds, contacts]
+      properties:
+        group_id: *id
+        name: &name {type: string, minLength: 1, maxLength: 64, pattern: '\S', not: *controls}
+        summary: &summary {type: string, maxLength: 240, not: *controls}
+        mode: {enum: [public, private]}
+        state: &state {enum: [open, paused, full]}
+        ttl_seconds: &ttl {type: integer, minimum: 3600, maximum: 604800, default: 86400}
+        contacts: &contacts {$ref: '#/components/schemas/GroupContacts'}
+        group_key: {$ref: '#/components/schemas/PublicGroupKey'}
+      if: {properties: {mode: {const: public}, state: {const: open}}}
+      then: {required: [group_key]}
+      else: {not: {required: [group_key]}}
+      allOf:
+        - &liveContact
+          if: {properties: {mode: {const: private}, state: {enum: [open, full]}}}
+          then: {properties: {contacts: {minItems: 1}}}
+    GroupDirectory:
+      type: object
+      additionalProperties: false
+      required: [groups, next_cursor]
+      properties:
+        groups: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/GroupCard'}}
+        next_cursor: {oneOf: [*id, {type: 'null'}]}
+    SetAccessPolicy:
+      type: object
+      additionalProperties: false
+      required: [mode, name, summary, contacts, ttl_seconds, capacity, paused]
+      properties:
+        mode: &mode {enum: [managed, public, private]}
+        name: *name
+        summary: *summary
+        contacts: *contacts
+        ttl_seconds: *ttl
+        capacity: &capacity {type: integer, minimum: 1, maximum: 100, default: 20}
+        paused: {type: boolean}
+      if: {properties: {mode: {const: private}}}
+      then: {properties: {contacts: {minItems: 1}}}
+    AccessPolicyFields:
+      type: object
+      required: [group_id, version, mode, name, summary, contacts, ttl_seconds, capacity, paused, state, generation, participants]
+      properties:
+        group_id: *id
+        version: &revision {type: integer, format: int64, minimum: 0, maximum: 9223372036854775807}
+        mode: *mode
+        name: {type: string}
+        summary: *summary
+        contacts: *contacts
+        ttl_seconds: *ttl
+        capacity: *capacity
+        paused: {type: boolean}
+        state: *state
+        generation: *revision
+        participants: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/TemporaryMember'}}
+      if: {properties: {version: {const: 0}}}
+      then:
+        properties:
+          mode: {const: managed}
+          name: *id
+          summary: {const: ''}
+          contacts: {maxItems: 0}
+          ttl_seconds: {const: 86400}
+          capacity: {const: 20}
+          paused: {const: false}
+          generation: {const: 0}
+      else: {properties: {name: *name}}
+      allOf:
+        - *liveContact
+        - if: {properties: {mode: {const: managed}}}
+          then: {properties: {state: {const: paused}, participants: {maxItems: 0}}}
+          else: {properties: {generation: {minimum: 1}}}
+        - if: {properties: {paused: {const: true}}}
+          then: {properties: {state: {const: paused}}}
+    AccessPolicy:
+      unevaluatedProperties: false
+      allOf: [&fields {$ref: '#/components/schemas/AccessPolicyFields'}]
+    AccessPolicyResult:
+      oneOf:
+        - *policy
+        - description: First private issuance only. The key is never stored in the replay receipt.
+          unevaluatedProperties: false
+          allOf: [*fields]
+          required: [group_key]
+          properties:
+            mode: {const: private}
+            group_key: {$ref: '#/components/schemas/PrivateGroupKey'}

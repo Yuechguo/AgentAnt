@@ -17,6 +17,8 @@ pub struct Write {
     tx: Tx,
     actor: Principal,
     key: CommandKey,
+    // Recheck time-limited endpoints after any waits for receipt/inbox locks.
+    temporary_views: Vec<Uuid>,
 }
 
 /// Native workflow mail is part of the surrounding authorized operation.
@@ -41,14 +43,19 @@ pub(crate) async fn protocol_mail(
             .chain_update(nonce.as_bytes())
             .finalize()
             .into(),
+        roster_version: None,
         request_id: nonce,
     };
     let mut write = Write {
         tx,
         actor: actor.clone(),
         key,
+        temporary_views: Vec::new(),
     };
     let change = write.deliver(&message).await?;
+    if !write.temporary_views.is_empty() {
+        return Err(Error::Forbidden);
+    }
     let Receipt::Accepted { message_id, .. } = change.receipt else {
         return Err(Error::Unavailable);
     };
@@ -63,6 +70,9 @@ impl Store for Database {
     type Transaction = Write;
 
     async fn begin(&self, session: &SessionKey, key: CommandKey) -> Result<Write> {
+        if session.signer().is_some() && !matches!(key.operation, Operation::SendMessage { .. }) {
+            return Err(Error::Forbidden);
+        }
         let (mut tx, view) = self.authenticated(session).await?;
         let actor = view.subject;
         actor.check_group(key.group())?;
@@ -85,7 +95,12 @@ impl Store for Database {
             .map_err(db_error)?
             .ok_or(Error::NotFound)?;
         }
-        Ok(Write { tx, actor, key })
+        Ok(Write {
+            tx,
+            actor,
+            key,
+            temporary_views: Vec::new(),
+        })
     }
 }
 
@@ -307,7 +322,28 @@ impl Transaction for Write {
         Ok(())
     }
 
-    async fn commit(self) -> Result<()> {
+    async fn commit(mut self) -> Result<()> {
+        if !self.temporary_views.is_empty() {
+            let live = sqlx::query_scalar::<_, Uuid>(
+                "SELECT view_id FROM current_communication_bindings WHERE view_id=ANY($1)",
+            )
+            .bind(&self.temporary_views)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+            if self.temporary_views.contains(&self.actor.view_id)
+                && !live.contains(&self.actor.view_id)
+            {
+                return Err(Error::Unauthenticated);
+            }
+            if live.len() != self.temporary_views.len() {
+                return Err(if self.key.roster_version.is_some() {
+                    Error::Stale
+                } else {
+                    Error::NotFound
+                });
+            }
+        }
         self.tx.commit().await.map_err(db_error)
     }
 }

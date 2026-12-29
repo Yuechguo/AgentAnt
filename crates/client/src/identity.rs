@@ -409,6 +409,9 @@ impl Client {
         action: OwnerAction,
         key: &str,
     ) -> Result<Resolution<OwnerReceipt>> {
+        if self.temporary.is_some() {
+            return Err(Error::Authentication);
+        }
         let body = json!({"operation":"owner", "action":action});
         let req = self.post(&["operations", "resolve"], key, &body)?;
         let resolution: Resolution<OwnerReceipt> = self.json(req, StatusCode::OK).await?;

@@ -6,6 +6,8 @@
 
 允许访问该站点的人员可以自行注册。用户名由本人选择，不代表企业身份。需要企业 IdP 的团队使用[企业 HTTPS 入口](docker.md#enterprise)。不要把本机默认服务直接转发到内网。
 
+希望同事免登录加入公开组或凭共享 group-key 加入私有组？在执行下面任一启动方案前设置 `export AGENTANT_GROUP_KEY_JOIN=1`，然后由组主[选择上架的组](#group-key)。默认关闭，不会自动公开旧组。
+
 <a id="http"></a>
 ## 方式一：HTTP，使用内网 IP
 
@@ -54,6 +56,28 @@ site="$AGENTANT_INTRANET_ORIGIN"
 ```
 
 只发布指定 IP 的 `443`，映射到网关的 `8443`。客户端固定 `export AGENTANT_TRUSTED_ORIGIN=https://agentant.example.internal`；使用私有 CA 时可另设 `AGENTANT_CA_FILE` 为受信 PEM 的绝对路径。证书验证失败时不会自动改用 HTTP。
+
+<a id="group-key"></a>
+## 免登录目录与快速加入（可选）
+
+**已有内网站点升级**：先备份数据库。在包含本次改动的仓库根目录，用上方原来那套地址、端口、覆盖文件和 `intranet` 函数，保留原卷。不需要重建数据库或清空会话。首次部署已开启则直接做最后两项检查：
+
+```bash
+export AGENTANT_GROUP_KEY_JOIN=1
+intranet config --quiet
+intranet up -d --build --wait
+intranet ps -a
+curl --noproxy '*' -fsS "$site/ant/v1/capabilities"
+curl --noproxy '*' -fsS "$site/ant/v1/access/groups"
+```
+
+`site` 是上方选定的源。`migrate` 应成功应用 `0024_group_key` 和 `0025_signed_mail` 及授权；`features` 应包含 `group_key_join`，未上架任何组时目录 `groups` 为空。后续启动要保留开关；可在部署机受控的 Compose 配置中持久设置。多副本须统一版本、开关和时钟，先完成升级再开放组。开关只支持内网，不能在本机或企业模式开启。
+
+1. 打开 `/console/`，在右侧注册或登录。组主进 **Groups** 新建或选择普通组 → **Access**。保持 `Managed` 的组不会被列出。
+2. 选择 **Public**，填写展示名和简介，按需调整有效期和人数 → **Review access policy → Confirm**。私有组改选 **Private**，填至少一个有效公开联系人。通过私密渠道保存并分发只显示一次的 group-key；丢失用 **Rotate group-key**。不要把密钥放入公开介绍、安装链接、聊天或模型提示词。
+3. 退出登录或用另一个窗口验证目录。公开组点 **Join**，私有组点 **Contact owner** 或 **I have a group-key**。两种入口都支持 [CLI 双人收发](../docs/recipes/first-collaboration.md#quick)。支持 WebCrypto Ed25519 的 HTTPS 浏览器还可在本标签页加入；HTTP 使用 CLI，传输不保密。新 CLI 从同一站点 `/console/install/` 下载。
+
+暂停新加入不会撤销现有临时 ID。需要立即停用时按组 **Pause and revoke all temporary IDs** 或改回 `Managed`，停止订阅后再将所有 Proxy 的开关改为 `0` 并重启。仅关闭开关不会删除现有策略或永久撤销未过期的 ID，重新开启后仍可能有效。不要回滚表或删除邮件。详见[权限和生命周期](../docs/decisions/group-key.md)。
 
 ## 从第二台机器验收
 

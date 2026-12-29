@@ -9,6 +9,7 @@ mod library;
 mod limits;
 mod models;
 mod portal;
+mod quick;
 mod receipts;
 mod registry;
 pub(crate) mod sse;
@@ -42,16 +43,28 @@ use uuid::Uuid;
 struct App {
     db: Database,
     streams: sse::Subscriptions,
+    group_key: bool,
 }
 
-pub fn router(db: Database, drain: watch::Receiver<bool>, intranet: bool) -> Router {
+pub fn router(
+    db: Database,
+    drain: watch::Receiver<bool>,
+    intranet: bool,
+    group_key: bool,
+) -> Router {
     let app = App {
         streams: sse::Subscriptions::new(db.clone(), drain),
         db,
+        group_key: intranet && group_key,
     };
     let self_service = if intranet {
         access::routes()
             .merge(portal::routes())
+            .merge(if app.group_key {
+                quick::routes()
+            } else {
+                Router::new()
+            })
             // Includes two 1 KiB literals with worst-case JSON escaping.
             .layer(DefaultBodyLimit::max(16 * 1024))
     } else {
@@ -78,6 +91,10 @@ pub fn router(db: Database, drain: watch::Receiver<bool>, intranet: bool) -> Rou
         .route("/operations/resolve", post(resolve_operation))
         .route("/events", get(events))
         .layer(middleware::from_fn_with_state(app.clone(), limits::guard))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            quick::authenticate,
+        ))
         // Allow escaped JSON for a 64 KiB UTF-8 body; validate decoded size separately.
         .layer(DefaultBodyLimit::max(6 * 65536 + 4096));
     Router::new()
@@ -229,6 +246,9 @@ impl<S: Sync> FromRequestParts<S> for Auth {
     type Rejection = Failure;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> ResponseResult<Self> {
+        if let Some(signed) = parts.extensions.get::<SessionKey>() {
+            return Ok(Self(signed.clone()));
+        }
         let bearer = single_header(&parts.headers, "authorization")
             .and_then(|s| s.strip_prefix("Bearer "))
             .ok_or(Error::Unauthenticated)?;
@@ -241,15 +261,39 @@ fn key(headers: &HeaderMap, operation: Operation, request_id: Uuid) -> ResponseR
     Ok(CommandKey::new(operation, value, request_id)?)
 }
 
-async fn capabilities() -> Json<Value> {
+async fn capabilities(State(app): State<App>) -> Json<Value> {
+    let mut features = vec![
+        "direct_messages",
+        "inbox",
+        "claim",
+        "resolve",
+        "events",
+        "identity",
+        "group_messages",
+        "task_messages",
+        "message_threads",
+        "conversation_history",
+        "receipts",
+        "tasks",
+        "knowledge",
+        "contexts",
+        "bootstrap",
+        "library",
+        "experts",
+        "model_controls",
+        "pinned_references",
+        "audit",
+        "registry",
+        "workflows",
+    ];
+    if app.group_key {
+        features.push("group_key_join");
+    }
     Json(json!({
         "api_version": "1",
         "min_client_version": "0.1.0",
         "event_schema_versions": [1],
-        "features": ["direct_messages", "inbox", "claim", "resolve", "events", "identity",
-                     "group_messages", "task_messages", "message_threads", "conversation_history",
-                     "receipts","tasks","knowledge","contexts","bootstrap","library",
-                     "experts","model_controls","pinned_references","audit","registry","workflows"]
+        "features": features
     }))
 }
 
@@ -276,8 +320,25 @@ async fn send(
     headers: HeaderMap,
     payload: Result<Json<SendMessage>, JsonRejection>,
 ) -> ResponseResult<(StatusCode, Json<Receipt>)> {
-    let key = key(&headers, Operation::SendMessage { group_id }, request_id)?;
+    let mut key = key(&headers, Operation::SendMessage { group_id }, request_id)?;
     let Json(message) = payload.map_err(|_| Error::Invalid)?;
+    if headers.contains_key(header::IF_MATCH) {
+        if !app.group_key
+            || !matches!(message.target, ant_application::Target::Group { .. })
+            || message.thread_id.is_some()
+            || message.reply_to.is_some()
+        {
+            return Err(Error::Invalid.into());
+        }
+        key.roster_version = Some(quick::roster_version(&headers)?);
+    }
+    if session.signer().is_some()
+        && (message.task().is_some()
+            || !message.asset_refs.is_empty()
+            || !message.context_refs.is_empty())
+    {
+        return Err(Error::Forbidden.into());
+    }
     let result = execute(&app.db, &session, key, Command::Send(message)).await?;
     Ok((StatusCode::CREATED, Json(result)))
 }
@@ -352,12 +413,15 @@ async fn resolve_operation(
                     None,
                     Some(key),
                     request_id,
-                    ant_postgres::flow::Scope::Group(&group_id),
+                    ant_postgres::flow::Scope::Mail(&group_id),
                 )
                 .await?;
             Ok(Json(flow.resolve(&action, &target).await?).into_response())
         }
         Lookup::Owner(identity::Lookup::Owner { action }) => {
+            if session.signer().is_some() {
+                return Err(Error::Forbidden.into());
+            }
             let key = key_hash(single_header(&headers, "idempotency-key").ok_or(Error::Invalid)?)?;
             let result = app.db.lookup_owner(&session, action, key).await?;
             Ok(Json(match result {

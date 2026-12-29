@@ -1,0 +1,91 @@
+.directory-home {
+  min-height: calc(100dvh - 73px);
+  padding-block: clamp(1.6rem, 4vw, 3.6rem) 4rem;
+  background: radial-gradient(ellipse at 10% 0%, #dbf0e5, transparent 54%);
+}
+.directory-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(318px, 1fr);
+  align-items: start;
+  gap: clamp(1.2rem, 2.6vw, 2.2rem);
+}
+.directory-layout #owner-access {
+  scroll-margin-top: 1rem;
+  box-shadow: 0 18px 48px #103c2a0a;
+}
+.directory-layout #owner-access p { font-size: .93rem; margin-top: .55rem; }
+.directory-layout #owner-access .primary { margin-top: .15rem; }
+.directory-layout #owner-access small { margin-top: -.5rem; }
+.directory-layout #owner-access .privacy { align-items: start; }
+.directory-layout #owner-access .privacy span { min-width: 0; }
+.account-jump { display: none; }
+.group-directory { min-width: 0; overflow-wrap: anywhere; }
+.directory-intro h1 { font-size: clamp(2rem, 3.3vw, 2.65rem); letter-spacing: -.045em; }
+.directory-intro p { margin-top: .45rem; }
+.directory-intro .audience-note { margin-top: 1rem; }
+.directory-tools {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  margin: 1.5rem 0 1rem;
+  flex-wrap: wrap;
+}
+.directory-tools label { flex: 1 1 16rem; position: relative; }
+.directory-tools label svg { position: absolute; top: calc(50% - 9px); left: .85rem; color: var(--muted); }
+.directory-tools input[type=search] { padding-left: 2.55rem; background: white; margin-top: 0; }
+.directory-tools .pills { border-radius: 10px; padding: .28rem; background: white; border: 1px solid var(--line); }
+.directory-tools .pills button { min-height: 2.45rem; }
+.directory-tools [aria-pressed=true] { color: white; background: var(--green); }
+.directory-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.directory-card, .directory-preview { display: flex; flex-direction: column; gap: .85rem; }
+.directory-card { padding: 1.35rem; }
+.directory-card > *, .directory-preview > * { min-width: 0; }
+.directory-card h3, .directory-preview h3 { font-size: 1.24rem; line-height: 1.3; margin-bottom: .15rem; }
+.directory-card p, .directory-preview p { margin: 0; color: var(--ink); font-size: .96rem; }
+.directory-card code, .directory-preview code { color: var(--muted); }
+.card-controls { margin-top: auto; }
+.card-controls .actions { gap: .5rem; }
+.card-controls button { padding: .55rem .75rem; }
+.card-controls .actions button { flex-grow: 1; }
+.contact-list { margin-top: .4rem; display: grid; gap: .65rem; font-size: .92rem; }
+.contact-list .link { text-align: left; padding-left: 0; }
+.group-mode, .join-state { display: inline-flex; align-items: center; gap: .4rem; font-size: .82rem; font-weight: 650; }
+.group-mode { padding: .24rem .65rem; border-radius: 8px; color: var(--green); background: var(--wash); }
+.group-mode.private { color: #57438d; background: #f1edfb; }
+.group-mode svg { width: 15px; height: 15px; }
+.join-state { color: #80510e; }
+.join-state.open { color: var(--green); }
+.join-state::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.group-dialog { width: min(540px, 94%); }
+.group-dialog .pills, .group-dialog h3 { margin-top: 1rem; }
+.group-dialog fieldset { grid-template-columns: minmax(0, 1fr); }
+.copy-value { min-width: 0; }
+.copy-value pre {
+  user-select: all;
+  margin: .5rem 0;
+  color: #ecfff7;
+  background: #193832;
+  font: .84rem/1.6 ui-monospace, monospace;
+  padding: .95rem;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.temporary-banner { padding: 1rem 1.4rem; margin-top: 1.5rem; border-radius: 14px; background: white; overflow-wrap: anywhere; }
+.temporary-banner small { margin-top: .4rem; }
+.temporary-banner + .workbench .identity { margin-top: 1.2rem; }
+
+@media (min-width: 851px) and (min-height: 820px) {
+  .directory-layout #owner-access { position: sticky; top: 1rem; }
+}
+@media (max-width: 850px) {
+  .directory-layout { grid-template-columns: minmax(0, 1fr); }
+  .account-jump { display: inline-flex; }
+}
+@media (max-width: 580px) {
+  .directory-tools label { flex-basis: 100%; }
+  .directory-tools .pills, .directory-tools .pills button { flex-grow: 1; }
+  .directory-layout button { min-height: 40px; }
+  .directory-intro .row { gap: .25rem; }
+  .directory-card { padding: 1.1rem; }
+}

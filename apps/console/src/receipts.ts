@@ -28,7 +28,11 @@ export async function messageReceipts(session: Session, id: string) {
 
 export async function readThread(session: Session, id: string, after?: string) {
   const page = await session.get('receipts', `threads/${segment(id)}/messages${after ? `?after=${segment(after)}` : ''}`, thread)
-  if (page.thread_id !== id || page.messages.some(message => message.thread_id !== id)) {
+  const { agent_id, group_id } = session.binding
+  if (page.thread_id !== id || page.messages.some(message => message.thread_id !== id ||
+      (session.temporary && (message.asset_refs?.length || message.context_refs?.length || message.task_id ||
+        message.target.kind === 'task' || (message.target.kind === 'group' ? message.target.id !== group_id :
+          (message.from_agent_id === agent_id) === (message.target.id === agent_id)))))) {
     throw new ProxyError('Messages do not match this thread.')
   }
   return page

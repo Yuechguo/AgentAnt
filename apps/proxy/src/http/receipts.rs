@@ -44,7 +44,7 @@ async fn inbox(call: Call, Path(g): Path<String>, Query(query): Query<InboxQuery
         None
     };
     loop {
-        let page = store::inbox(call.open(&g).await?, &query).await?;
+        let page = store::inbox(call.mail(&g).await?, &query).await?;
         let now = Instant::now();
         if permit.is_none()
             || now >= deadline
@@ -57,11 +57,11 @@ async fn inbox(call: Call, Path(g): Path<String>, Query(query): Query<InboxQuery
 }
 
 async fn offset(call: Call, Path(g): Path<String>, Json(body): Json<Offset>) -> Reply {
-    Ok(Json(store::offset(call.open(&g).await?, body).await?))
+    Ok(Json(store::offset(call.mail(&g).await?, body).await?))
 }
 
 async fn threads(call: Call, Path(g): Path<String>, Query(page): Query<ThreadList>) -> Reply {
-    Ok(Json(store::threads(call.open(&g).await?, page).await?))
+    Ok(Json(store::threads(call.mail(&g).await?, page).await?))
 }
 
 async fn thread_messages(
@@ -70,13 +70,13 @@ async fn thread_messages(
     Query(page): Query<ThreadPage>,
 ) -> Reply {
     Ok(Json(
-        store::thread_messages(call.open(&g).await?, id, page).await?,
+        store::thread_messages(call.mail(&g).await?, id, page).await?,
     ))
 }
 
 async fn receipts(call: Call, Path((g, id)): Path<(String, Uuid)>) -> Reply {
     Ok(Json(
-        store::message_receipts(call.open(&g).await?, id).await?,
+        store::message_receipts(call.mail(&g).await?, id).await?,
     ))
 }
 
@@ -85,7 +85,7 @@ async fn receipt(
     Path((g, id)): Path<(String, Uuid)>,
     Json(body): Json<Receipt>,
 ) -> Reply {
-    Ok(Json(store::receipt(call.open(&g).await?, id, body).await?))
+    Ok(Json(store::receipt(call.mail(&g).await?, id, body).await?))
 }
 
 async fn lease(call: Call, Path((g, id)): Path<(String, Uuid)>, Json(body): Json<Empty>) -> Reply {

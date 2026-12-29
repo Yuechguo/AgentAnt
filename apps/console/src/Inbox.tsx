@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { explain, ProxyError, type Session } from './api'
 import { Fields, IdField, useDesk } from './controls'
+import type { Roster } from './groupProtocol'
 import { Icon } from './Icon'
 import { DeliveryActions, MailDetails, MailLookup, References } from './MailTools'
 import type { Delivery } from './protocol'
@@ -8,10 +9,11 @@ import type { Delivery } from './protocol'
 type Props = {
   session: Session
   recipients: string[]
+  roster?: Roster
   onReply: (delivery: Delivery) => void
 }
 
-export function Inbox({ session, recipients, onReply }: Props) {
+export function Inbox({ session, recipients, roster, onReply }: Props) {
   const { task, resumed } = useDesk()
   const receipts = session.has('receipts')
   const [pending, setPending] = useState(!!resumed)
@@ -116,7 +118,8 @@ export function Inbox({ session, recipients, onReply }: Props) {
           <button aria-pressed={pending} onClick={() => select(true, scope)}>Pending</button>
         </div>
         {scope && <button className="link" onClick={() => select(pending, '')}>Clear task · {scope}</button>}
-        <button className="link" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>Filter by task</button>
+        {!session.temporary &&
+          <button className="link" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>Filter by task</button>}
       </div>
       {filtering && <Fields onSave={f => select(pending, f.task!)}>
         <IdField label="Inbox task" name="task" initial={scope || task} />
@@ -130,6 +133,8 @@ export function Inbox({ session, recipients, onReply }: Props) {
         {rows.map(row => <li key={row.delivery_id}>
           <div className="row">
             <strong>{row.from_agent_id}</strong>
+            {roster?.members.some(m => m.agent_id === row.from_agent_id && m.kind === 'temporary') &&
+              <span className="kind">Temporary</span>}
             <span className="kind">{row.type}</span>
             {row.state && <span className="kind">{row.state}</span>}
             <small>#{row.seq}</small>

@@ -49,18 +49,40 @@ pub enum Error {
 
 /// Keep raw credentials out of storage, traces and background streams.
 #[derive(Clone)]
-pub struct SessionKey(Hash);
+pub struct SessionKey(Identity);
+
+#[derive(Clone)]
+enum Identity {
+    Bearer(Hash),
+    Signed(Hash),
+}
 
 impl SessionKey {
     pub fn from_bearer(token: &str) -> Result<Self> {
         if !(32..=256).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Error::Unauthenticated);
         }
-        Ok(Self(Sha256::digest(token).into()))
+        Ok(Self(Identity::Bearer(Sha256::digest(token).into())))
     }
 
-    pub fn digest(&self) -> &[u8] {
-        &self.0
+    /// Only after signature verification and shared nonce admission. A public
+    /// fingerprint must never be usable as a bearer digest, even accidentally.
+    pub fn from_verified_signer(fingerprint: Hash) -> Self {
+        Self(Identity::Signed(fingerprint))
+    }
+
+    pub fn digest(&self) -> Option<&[u8]> {
+        match &self.0 {
+            Identity::Bearer(digest) => Some(digest),
+            Identity::Signed(_) => None,
+        }
+    }
+
+    pub fn signer(&self) -> Option<&Hash> {
+        match &self.0 {
+            Identity::Bearer(_) => None,
+            Identity::Signed(key) => Some(key),
+        }
     }
 }
 
@@ -93,6 +115,8 @@ pub enum Operation {
 pub struct CommandKey {
     pub operation: Operation,
     pub key_hash: Hash,
+    /// Explicit confirmation of the exact audience for a new mixed broadcast.
+    pub roster_version: Option<String>,
     /// Identifies this request for audit, never part of the idempotency scope.
     pub request_id: Uuid,
 }
@@ -113,6 +137,7 @@ impl CommandKey {
         Ok(Self {
             operation,
             key_hash: Sha256::digest(key).into(),
+            roster_version: None,
             request_id,
         })
     }
@@ -239,9 +264,14 @@ pub async fn execute(
         _ => return Err(Error::Invalid),
     }
     .map_err(|_| Error::Invalid)?;
-    let digest = Sha256::digest(intent).into();
+    // Preserve the v1 digest for callers without a roster precondition.
+    let mut digest = Sha256::new().chain_update(intent);
+    if let Some(version) = &key.roster_version {
+        digest.update(b"\0roster:");
+        digest.update(version);
+    }
     let mut tx = store.begin(session, key).await?;
-    if let Some(previous) = tx.reserve(digest).await? {
+    if let Some(previous) = tx.reserve(digest.finalize().into()).await? {
         // Check the receipt before any version preconditions: a successful
         // claim has already advanced the item version.
         tx.commit().await?;

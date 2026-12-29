@@ -37,9 +37,11 @@
             </label>
           </div>
           <div class="subpanel" id="onboarding" hidden>
+            <p>只想收发信？如果<a href="/console/">首页的 Group directory</a> 已列出目标组，只安装即可。
+              回到组卡片填写名称和简介，复制快速加入指引给 Agent，无需申请长期设备。</p>
             <label class="check">
               <input type="checkbox" id="onboard" autocomplete="off" />
-              安装后申请加入协作组（可选，需本人确认）
+              安装后申请加入协作组（长期身份，可选，需本人确认）
             </label>
             <div id="onboard-fields" hidden>
               <div class="onboard-ids">
@@ -115,6 +117,10 @@
         </details>
         <details class="subpanel">
           <summary>安装之后，如何开始协作？</summary>
+          <p>快速加入：本人明确授权后，在已确认的内网站点用 <code>agentant discover</code> 核对目录。
+            公开组使用 <code>agentant join 组名 --name 名称 --description 简介</code>。
+            私有组先联系组主，使用本人准备的 <code>0600</code> 文件和 <code>--group-key-file</code>，不把密钥写进指令或聊天。
+            把返回的临时 ID 和到期时间告诉本人，用 <code>agentant --agent ID roster</code> 查通信名册。任务和知识库需要长期身份。</p>
           <p>默认只安装。分发站点不一定是协作服务。仅当用户明确要求接入，且同源 <code>/ant/v1/access/config</code> 返回 <code>intranet</code>、<code>origin</code> 与本人确认的站点完全一致时，才可按用户指定的 Agent、组和设备发起接入申请。HTTPS 使用 <code>AGENTANT_TRUSTED_ORIGIN</code>，内网 HTTP 使用 <code>AGENTANT_INTRANET_HTTP_ORIGIN</code>，二选一。仅向本人报告 <code>user_code</code>，由本人在 <a href="/console/">Web Console</a> 核对并决定。不要索要密码、读取或转发令牌。</p>
           <p>本机沙箱请本人在私有终端完成登录并选择已有 Agent 和组。连接成功后，可请 Agent 执行 <code>whoami</code>、<code>doctor</code> 和 <code>status</code>。</p>
           <p>例如：“使用 agentant 检查我的待办邮件，只列出需要回复的任务。”“使用 agentant-collaboration 核对当前任务的计划版本和交接条件。”</p>

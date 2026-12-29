@@ -17,6 +17,8 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug"
 DB = "agentant_lab"
+# Keep the socket in one of the two roots accepted by the lab-only Rust binaries.
+LAB_PARENT = "/dev/shm" if os.environ.get("TMPDIR") == "/dev/shm" else "/tmp"
 
 
 @cache
@@ -258,7 +260,7 @@ def disposable(*, empty_group=False):
     if os.geteuid() == 0:
         raise RuntimeError("Run the sandbox as a non-root user")
     with contextlib.ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp", prefix="ant-lab-")))
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ant-lab-", dir=LAB_PARENT)))
         lab = Lab(root, stack)
         for tool in ("initdb", "pg_ctl", "psql"):
             if not shutil.which(tool):

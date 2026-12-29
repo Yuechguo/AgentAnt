@@ -9,6 +9,7 @@ publish.workspace = true
 ant-application = { path = "../../crates/application" }
 ant-ports = { path = "../../crates/ports" }
 ant-postgres = { path = "../../adapters/postgres" }
+ant-signatures = { path = "../../crates/signatures" }
 async-stream.workspace = true
 axum.workspace = true
 bytes.workspace = true

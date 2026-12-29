@@ -138,7 +138,7 @@ class Gateway(Quiet):
 
 class Transport(unittest.TestCase):
     def test_synthetic_introspection_tls(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         provider = self.enterContext(issuer(root))
         with closing(HTTPSConnection(HOST, provider.server_port, timeout=5)) as client:
             with self.assertRaises(ssl.SSLCertVerificationError):

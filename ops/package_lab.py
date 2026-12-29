@@ -26,7 +26,7 @@ GRANTS = (
     "0001_access", "0005_flow", "0006_knowledge", "0007_tasks", "0008_receipts",
     "0009_contexts", "0010_experts", "0011_library", "0012_models", "0013_references",
     "0014_limits", "0017_notifications", "0018_registry", "0019_workflows", "0020_federation",
-    "0021_team_portal", "0022_intranet",
+    "0021_team_portal", "0022_intranet", "0024_group_key", "0025_signed_mail",
 )
 
 

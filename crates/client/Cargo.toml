@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 ant-ports = { path = "../ports" }
+ant-signatures = { path = "../signatures" }
+base64.workspace = true
 bytes.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -16,3 +18,4 @@ thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+zeroize.workspace = true

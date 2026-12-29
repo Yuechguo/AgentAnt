@@ -32,6 +32,7 @@ struct Member {
     agent_id: String,
     membership_epoch: i64,
     mail_grant_id: Option<Uuid>,
+    temporary_view: Option<Uuid>,
 }
 
 impl Write {
@@ -119,8 +120,11 @@ impl Write {
                        AND ($4::text IS NULL OR agent_id IN ($4,$5))
                      ORDER BY agent_id COLLATE "C",membership_epoch FOR SHARE
                 )
-                SELECT b.agent_id,b.membership_epoch,g.mail_grant_id
-                  FROM current_bindings b LEFT JOIN task_mail g USING (agent_id,membership_epoch)
+                SELECT b.agent_id,b.membership_epoch,g.mail_grant_id,
+                       CASE WHEN p.agent_id IS NOT NULL THEN b.view_id END AS temporary_view
+                  FROM current_communication_bindings b
+                  LEFT JOIN quick_participants p USING (workspace_id,group_id,agent_id,membership_epoch)
+                  LEFT JOIN task_mail g USING (agent_id,membership_epoch)
                  WHERE b.workspace_id=$1 AND b.group_id=$2
                    AND ($3::text IS NULL OR (g.mail_grant_id IS NOT NULL AND EXISTS (
                        SELECT FROM task_mail WHERE agent_id=$5 AND membership_epoch=$7)))
@@ -147,6 +151,22 @@ impl Write {
         .map_err(db_error)?;
         if members.len() > limit + 1 {
             return Err(Error::Invalid);
+        }
+        self.temporary_views = members.iter().filter_map(|m| m.temporary_view).collect();
+        // Only a fresh group broadcast expands the current roster. Replies
+        // and idempotent replays retain their original frozen audience.
+        if thread.is_none() && direct.is_none() && task.is_none() {
+            let mixed = self.temporary_views.iter().any(|v| *v != a.view_id);
+            if mixed || self.key.roster_version.is_some() {
+                let accepted = self.key.roster_version.as_ref().ok_or(Error::Stale)?;
+                let roster: Vec<_> = members
+                    .iter()
+                    .map(|m| (m.agent_id.clone(), m.membership_epoch))
+                    .collect();
+                if *accepted != crate::quick::roster_version(&roster) {
+                    return Err(Error::Stale);
+                }
+            }
         }
         let expected = if direct.is_some() {
             Some(2)
@@ -252,6 +272,10 @@ impl Write {
             }
         })?;
         if count.rows_affected() != 0 {
+            if !self.temporary_views.is_empty() {
+                // A reply can inherit pins that were not present in its body.
+                return Err(Error::Forbidden);
+            }
             self.validate_pins(id).await?;
         }
         Ok(())
@@ -302,6 +326,13 @@ impl Write {
             .as_ref()
             .map_or_else(|| message.task(), |t| t.task_id.as_deref());
         let members = self.lock_members(thread.as_ref(), task, direct).await?;
+        if !self.temporary_views.is_empty()
+            && (task.is_some()
+                || !message.asset_refs.is_empty()
+                || !message.context_refs.is_empty())
+        {
+            return Err(Error::Forbidden);
+        }
         if members.len() > *SEND_LIMIT + 1 {
             return Err(Error::Invalid);
         }

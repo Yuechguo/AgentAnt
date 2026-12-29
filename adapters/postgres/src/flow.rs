@@ -22,6 +22,7 @@ fn action_target_hash(operation: &str, target: &str) -> Result<Hash> {
 pub enum Scope<'a> {
     Current,
     Group(&'a str),
+    Mail(&'a str),
     Support(&'a str),
     Snapshot(&'a str),
 }
@@ -36,6 +37,7 @@ pub struct Flow {
     owner: Option<SessionKey>,
     key: Option<Hash>,
     reserved: bool,
+    temporary: bool,
 }
 
 impl Database {
@@ -47,6 +49,10 @@ impl Database {
         request_id: Uuid,
         scope: Scope<'_>,
     ) -> Result<Flow> {
+        let temporary = session.signer().is_some();
+        if temporary && (!matches!(scope, Scope::Mail(_)) || owner.is_some()) {
+            return Err(Error::Forbidden);
+        }
         let (mut tx, view) = self
             .session_view(
                 session,
@@ -55,19 +61,24 @@ impl Database {
             )
             .await?;
         let actor = view.subject;
-        if let Scope::Group(g) | Scope::Support(g) | Scope::Snapshot(g) = scope {
+        if let Scope::Group(g) | Scope::Mail(g) | Scope::Support(g) | Scope::Snapshot(g) = scope {
             actor.check_group(g)?;
         }
-        let (session_id, device_id) = sqlx::query_as(
-            "SELECT session_id,coalesce(l.device_id,s.session_id::text)
-             FROM current_sessions s LEFT JOIN current_logins l USING (workspace_id,login_id)
-             WHERE s.token_hash=$1",
-        )
-        .bind(session.digest())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or(Error::Unauthenticated)?;
+        let (session_id, device_id) = if temporary {
+            // One non-transferable device per binding; no parent login.
+            (actor.view_id, actor.view_id.to_string())
+        } else {
+            sqlx::query_as(
+                "SELECT session_id,coalesce(l.device_id,s.session_id::text)
+                 FROM current_sessions s LEFT JOIN current_logins l USING (workspace_id,login_id)
+                 WHERE s.token_hash=$1",
+            )
+            .bind(session.digest())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?
+            .ok_or(Error::Unauthenticated)?
+        };
         Ok(Flow {
             tx,
             actor,
@@ -78,6 +89,7 @@ impl Database {
             owner,
             key,
             reserved: false,
+            temporary,
         })
     }
 }
@@ -103,6 +115,7 @@ impl Flow {
             owner: None,
             key,
             reserved: false,
+            temporary: false,
         }
     }
 
@@ -160,6 +173,9 @@ impl Flow {
     }
 
     pub(crate) async fn require_task(&mut self, task_id: &str) -> Result<Uuid> {
+        if self.temporary {
+            return Err(Error::Forbidden);
+        }
         let a = &self.actor;
         sqlx::query_scalar(
             "SELECT mail_grant_id FROM task_agents WHERE workspace_id=$1 AND group_id=$2
@@ -243,6 +259,9 @@ impl Flow {
     /// Operation lookup cannot bypass an object's current access policy by
     /// reading the earlier response. Only the fact of commit is disclosed.
     pub async fn resolve(mut self, operation: &str, target: &str) -> Result<Value> {
+        if self.temporary && !matches!(operation, "inbox_offset" | "delivery_receipt") {
+            return Err(Error::Forbidden);
+        }
         let target = action_target_hash(operation, target)?;
         let a = &self.actor;
         let exists: bool = sqlx::query_scalar(
@@ -280,6 +299,9 @@ impl Flow {
             if audit.rows_affected() != 1 {
                 return Err(Error::Unavailable);
             }
+        }
+        if self.temporary {
+            crate::signed::still_live(&mut self.tx, self.actor.view_id).await?;
         }
         self.tx.commit().await.map_err(db_error)?;
         Ok(value)

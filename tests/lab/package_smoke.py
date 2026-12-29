@@ -20,7 +20,7 @@ def main():
     archive, digest = package(ROOT, target / "release")
     print(f"{digest}  {archive.relative_to(ROOT)}", flush=True)
     # Only unpack bytes just built from this checkout. Never run a supplied archive.
-    with TemporaryDirectory(dir="/tmp", prefix="ant-bundle-") as scratch:
+    with TemporaryDirectory(prefix="ant-bundle-") as scratch:
         root = Path(scratch) / "agentant-lab"
         with tarfile.open(archive) as tar:
             for entry in tar:

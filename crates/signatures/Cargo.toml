@@ -1,0 +1,15 @@
+[package]
+name = "ant-signatures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+http.workspace = true
+ring.workspace = true
+sfv.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

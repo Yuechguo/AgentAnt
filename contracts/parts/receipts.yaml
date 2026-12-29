@@ -2,6 +2,7 @@ paths:
   /ant/v1/groups/{g}/inbox/offset:
     post:
       operationId: inbox_offset
+      security: &mail [{syntheticBearer: []}, {groupSignature: []}]
       description: |
         Confirm one contiguous page after saving it locally. Copy offset_cursor
         into next_cursor, including on the last page. No receipt is created
@@ -11,6 +12,10 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/Group'}
         - {$ref: '#/components/parameters/Key'}
+        - &publicKey {$ref: '#/components/parameters/SigningKey'}
+        - &input {$ref: '#/components/parameters/SignatureInput'}
+        - &signature {$ref: '#/components/parameters/Signature'}
+        - &digest {$ref: '#/components/parameters/ContentDigest'}
       requestBody:
         required: true
         content:
@@ -38,6 +43,7 @@ paths:
   /ant/v1/groups/{g}/threads:
     get:
       operationId: list_threads
+      security: *mail
       description: |
         Sent and received conversations for this Agent binding, newest visible
         message first. Counts, previews and ordering include only messages the
@@ -47,6 +53,9 @@ paths:
         - {$ref: '#/components/parameters/Group'}
         - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 50}}
+        - *publicKey
+        - *input
+        - *signature
       responses:
         '200':
           description: One summary per thread. The cursor is the last summary's latest visible message ID.
@@ -69,6 +78,7 @@ paths:
   /ant/v1/groups/{g}/threads/{id}/messages:
     get:
       operationId: thread_messages
+      security: *mail
       description: Only currently authorized authored or received messages. Never an entire thread by membership.
       parameters:
         - {$ref: '#/components/parameters/Group'}
@@ -76,6 +86,9 @@ paths:
         - {name: after, in: query, schema: {$ref: '#/components/schemas/UUID'}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 50}}
         - {name: order, in: query, schema: {type: string, enum: [asc, desc], default: asc}}
+        - *publicKey
+        - *input
+        - *signature
       responses:
         '200':
           description: Ordered by creation time and message ID. Continue with next_cursor in the same order.
@@ -96,10 +109,14 @@ paths:
   /ant/v1/groups/{g}/messages/{id}/receipts:
     get:
       operationId: message_receipts
+      security: *mail
       description: The author sees authorized recipients. A recipient sees only their own receipt.
       parameters:
         - {$ref: '#/components/parameters/Group'}
         - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - *publicKey
+        - *input
+        - *signature
       responses:
         '200':
           description: Current state and first transition times, not a recipient's inbox position.
@@ -130,6 +147,7 @@ paths:
   /ant/v1/groups/{g}/deliveries/{id}/receipts:
     post:
       operationId: delivery_receipt
+      security: *mail
       description: |
         Explicitly advance queued to received, received to read and read to done,
         or decline an open delivery. A late acknowledgment cannot rewind state.
@@ -138,6 +156,10 @@ paths:
         - {$ref: '#/components/parameters/Group'}
         - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
         - {$ref: '#/components/parameters/Key'}
+        - *publicKey
+        - *input
+        - *signature
+        - *digest
       requestBody:
         required: true
         content:

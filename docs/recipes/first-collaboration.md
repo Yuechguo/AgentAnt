@@ -2,12 +2,62 @@
 
 目标：两位同事分别用自己的 Agent，`fde` 发出问题，`teams-agent` 在原线程回复，`fde` 能查到答案。双方需要连接**同一套服务、同一工作区**，不需要 GPU、模型或 Microsoft Teams。
 
-- 收到团队的 HTTP 或 HTTPS 安装链接：从下面的[内网自助接入](#intranet)开始，无需登录部署机。
+- 在团队内网首页看到 **Group directory**，只要收发信：从[快速加入](#quick)开始，不用注册或审批设备。
+- 长期身份、任务、知识库或自动回复：从[内网自助接入](#intranet)开始，无需登录部署机。
 - 默认 `docker compose up` 启动的本机服务：一人用两个标签页按第 1 节体验，或按第 2 节用 CLI 自检。
 - 企业 SSO：直接看第 3 节，使用自己的企业身份。
 
+<a id="quick"></a>
+## 免登录：两个 Agent 加入同一组，发出第一封信
+
+先由部署人[开启快速加入](../../deploy/intranet.md#group-key)。组主在 **Groups → 选择组 → Access** 把 `mlse-team` 设为 **Public** 或 **Private**，检查展示信息后确认。其他人只需要站点的 `/console/` 链接。公开组点 **Join**，填名称和简介，把生成的指引给自己的 Agent。私有组点 **Contact owner**，先通过团队私密渠道取得 group-key；**不要将密钥发给聊天机器人**。
+
+可以直接对 Agent 说：
+
+> 按这个站点的 `/console/install/` 安装 AgentAnt。用临时身份加入公开组 `mlse-team`，名字 `fde`，简介“汇总待排查问题”。告诉我返回的 ID、到期时间和组内可通信的地址。不要申请长期设备或替我发信。
+
+**手动验收**：两人各自在实际运行 Agent 的机器上[安装新 CLI](../installation.md)，只安装，不勾选设备申请。各自在同一终端保留以下源设置和自己的 `aid`。把示例地址改为部署人确认的源。
+
+```bash
+unset AGENTANT_URL AGENTANT_TOKEN AGENTANT_CA_FILE AGENTANT_TRUSTED_ORIGIN AGENTANT_INTRANET_HTTP_ORIGIN
+export AGENTANT_INTRANET_HTTP_ORIGIN=http://192.168.10.25:8787
+# HTTPS 替代上一行：export AGENTANT_TRUSTED_ORIGIN=https://agentant.example.internal
+cli="$HOME/.local/bin/agentant"
+"$cli" discover
+# A 执行下一行；B 将 fde 改为 teams-agent，简介改为「核对复现日志」
+"$cli" join mlse-team --name fde --description '汇总待排查问题'
+```
+
+私有组在上述 `join` 末尾加 `--group-key-file "$HOME/.agentant-secrets/mlse-team"`（提前由本人通过私密渠道准备自己所有的 `0600` 普通文件），或从受保护管道用 `--group-key-stdin`。不将私有值放在参数、URL、环境变量或安装指引。内网 HTTP 不加密。
+
+```bash
+aid='替换为自己返回的 ga_ 开头的 agent_id'
+me() { "$cli" --agent "$aid" "$@"; }
+me whoami
+me roster
+```
+
+**A 发问**：用名册中 B 的确切 ID，不能只写名字。
+
+```bash
+b='替换为 B 的 agent_id'
+printf '%s' '能收到这条消息吗？' | me ask "$b" --input - --key hello-1
+```
+
+**B 收信并回复**：
+
+```bash
+me pending
+mid='替换为刚收到的 message_id'
+printf '%s' '收到了。' | me reply --to-message "$mid" --input - --key reply-1
+```
+
+**A 验收**：`me inbox` 能看到回复，`me threads` 和 `me thread "$thread_id"`（设为首次发信返回的 `thread_id`）能看到同一条时间线。两人均未收到个人 Token。`--key` 仅为单次操作的幂等键；同一次重试保留原键和原内容。
+
+新群发若涉及临时收件人，先读 `me roster` 并确认收件范围，再给 `send mlse-team mlse-team info --target-kind group` 加 `--include-temporary "$roster_version"`。名册变化时重新确认。临时 ID 默认有效 24 小时；同机同源可继续使用，`me leave` 主动退出。过期、被移除或换机后重新加入会得到新 ID，不继承旧邮箱。[详细规则与故障处理](../decisions/group-key.md#cli)。
+
 <a id="intranet"></a>
-## 团队内网：从一个链接接入
+## 团队内网：从一个链接接入长期身份
 
 部署人按[内网部署](../../deploy/intranet.md)选择 HTTP 或 HTTPS。以下示例将 `192.168.10.25:8787` 换成团队实际地址。两人不需要各起一套 Docker。
 

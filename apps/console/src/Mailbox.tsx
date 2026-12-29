@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { explain, operationKey, type Send, type Session } from './api'
+import { explain, operationKey, ProxyError, type Send, type Session } from './api'
 import { CardPicker } from './CardView'
-import { useDesk } from './controls'
+import { dateLabel, useDesk, useRead } from './controls'
 import { AssetPicker } from './Evidence'
+import type { Roster } from './groupProtocol'
 import { Icon } from './Icon'
 import { Inbox } from './Inbox'
 import { MailDetails } from './MailTools'
@@ -23,7 +24,16 @@ const labels = { info: 'Info', question: 'Question', answer: 'Answer', ack: 'Ack
 
 export function Mailbox({ session, active }: { session: Session; active: boolean }) {
   const { task } = useDesk()
-  const [recipients, setRecipients] = useState<string[]>()
+  const withRoster = session.has('group_key_join')
+  const self = session.binding.agent_id
+  const directory = useRead(async () => {
+    if (!withRoster) return { ids: await session.members(), roster: undefined }
+    const roster = await session.roster()
+    return { ids: roster.members.map(m => m.agent_id).filter(id => id !== self), roster }
+  }, active && (session.canSend || withRoster) ? 'recipients' : false)
+  const recipients = directory.data?.ids
+  const roster = directory.data?.roster
+  const [confirmed, setConfirmed] = useState<string>()
   const [draft, setDraft] = useState(blank)
   const [linking, setLinking] = useState(false)
   const [pending, setPending] = useState<Send & { started: number }>()
@@ -31,7 +41,6 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const editor = useRef<HTMLTextAreaElement>(null)
-  const directory = useRef(0)
   const locked = busy || !!pending
   const oversized = new TextEncoder().encode(draft.body).length > 65_536
   const group = session.binding.group_id
@@ -40,28 +49,20 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
   const restricted = draft.reply?.task_id ?? draft.privateTask
   const scope = draft.audience === 'task' ? draft.to : restricted
   const pins = draft.assets.length + draft.cards.length
-  const valid = addressed && draft.body.trim() && !oversized && pins <= 16 &&
-    (!scope || validIdentifier(scope)) && (!draft.cards.length || scope)
+  const temporary = roster?.members.filter(m => m.kind === 'temporary' && m.agent_id !== self) ?? []
+  const mixed = draft.audience === 'group' && temporary.length > 0
+  const plainOnly = session.temporary || mixed ||
+    (draft.audience === 'agent' && temporary.some(m => m.agent_id === draft.to))
+  const protectedDraft = plainOnly && !!(pins || restricted)
+  const valid = addressed && !!recipients?.length && draft.body.trim() && !oversized && pins <= 16 &&
+    (!scope || validIdentifier(scope)) && (!draft.cards.length || scope) && !protectedDraft &&
+    (!mixed || (!!confirmed && confirmed === roster?.roster_version))
 
-  async function loadMembers() {
-    const request = ++directory.current
-    setError('')
-    setRecipients(undefined)
-    try {
-      const members = await session.members()
-      if (request === directory.current) setRecipients(members)
-    } catch (error) {
-      if (request === directory.current && !session.lifetime.aborted) setError(explain(error))
-    }
-  }
-
-  useEffect(() => {
-    if (active && session.canSend) void loadMembers()
-    return () => { directory.current++ }
-  }, [session, active])
+  useEffect(() => { setConfirmed(undefined) }, [roster])
 
   function edit(change: Partial<Draft>) {
     setDraft(previous => ({ ...previous, ...change }))
+    setConfirmed(undefined)
     setReceipt(undefined)
     setError('')
   }
@@ -80,6 +81,7 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
     }
     const operation = pending ?? {
       key: operationKey(), started: Date.now(),
+      confirmedRoster: mixed ? confirmed : undefined,
       message: {
         target: { kind: draft.audience, id: draft.audience === 'group' ? group : draft.to },
         type: draft.type, body: draft.body,
@@ -97,10 +99,17 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
       if (!result) return setPending(operation)
       setPending(undefined)
       setReceipt(result)
+      setConfirmed(undefined)
       setDraft(blank)
       setLinking(false)
     } catch (error) {
-      if (!session.lifetime.aborted) setError(explain(error))
+      if (session.lifetime.aborted) return
+      if (withRoster && error instanceof ProxyError && error.status === 412) {
+        setConfirmed(undefined)
+        setPending(undefined)
+        directory.refresh()
+        setError('The roster changed. Review the new audience and confirm again before sending.')
+      } else setError(explain(error))
     } finally {
       setBusy(false)
     }
@@ -109,7 +118,7 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
   // Retain only the draft and operation receipt when navigating away; unmount the live reader.
   if (!active) return null
   return <div className="columns">
-      <Inbox session={session} recipients={locked || draft.body || pins ? [] : recipients ?? []} onReply={reply} />
+      <Inbox session={session} roster={roster} recipients={locked || draft.body || pins ? [] : recipients ?? []} onReply={reply} />
       <section className="panel composer" aria-label="Compose">
         <div className="row">
           <h2>{draft.reply ? `Private reply to #${draft.reply.seq}` : 'New message'}</h2>
@@ -117,10 +126,13 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
             onClick={() => { setLinking(false); edit({ ...blank, reply: undefined }) }}>{draft.body ? 'Discard reply' : 'Cancel reply'}</button> :
             draft.audience === 'agent' && <small><Icon name="lock" />Private</small>}
         </div>
+        {roster && <CommunicationRoster roster={roster} self={self} disabled={locked} reload={directory.refresh} />}
+        {directory.error && <p role="alert">{directory.error}</p>}
         {!session.canSend ? <p>Sending requires direct messages and operation lookup on the proxy.</p> :
           !recipients?.length && !pending ? <>
-            {!error && <p>{recipients ? 'No other agents in this group.' : 'Loading recipients…'}</p>}
-            {(recipients || error) && <button className="secondary" onClick={loadMembers}>Reload recipients</button>}
+            {!directory.error && <p>{recipients ? 'No other agents in this group.' : 'Loading recipients…'}</p>}
+            {!roster && (recipients || directory.error) &&
+              <button className="secondary" onClick={directory.refresh}>Reload recipients</button>}
           </> : <>
             <fieldset disabled={locked}>
               {!draft.reply && (session.canGroup || session.canTask) && <label>Audience
@@ -142,10 +154,17 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
               </label> : <label>Recipient
                 <select value={draft.to} disabled={!!draft.reply || (!!pins && !!draft.to)} onChange={e => edit({ to: e.target.value })}>
                   <option value="">Choose an agent</option>
-                  {recipients?.map(id => <option key={id}>{id}</option>)}
+                  {recipients?.map(id => {
+                    const person = temporary.find(m => m.agent_id === id)
+                    return <option key={id} value={id} disabled={!!person && !!(pins || restricted)}>
+                      {person?.kind === 'temporary' ? `Temporary · ${id} · ${person.name}` : roster ? `Registered · ${id}` : id}
+                    </option>
+                  })}
                 </select>
                 {draft.reply?.task_id && <small>Restricted to task {draft.reply.task_id}.</small>}
               </label>}
+              {draft.audience === 'agent' && draft.to && !addressed && !pending &&
+                <div role="alert">That ID is no longer on the roster. Start a new message to a current ID.</div>}
               <label>Type
                 <select value={draft.type} onChange={e => edit({ type: e.target.value as Draft['type'] })}>
                   {kinds.map(kind => <option key={kind} value={kind}>{labels[kind]}</option>)}
@@ -155,7 +174,7 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
                 <textarea ref={editor} placeholder="Write a message…" rows={6} value={draft.body}
                   autoComplete="off" spellCheck={false} translate="no" onChange={e => edit({ body: e.target.value })} />
               </label>
-              {session.has('pinned_references') && <>
+              {session.has('pinned_references') && !plainOnly && <>
                 <button type="button" className="secondary" aria-expanded={linking} onClick={() => setLinking(!linking)}>
                   {linking ? 'Close citations' : 'Task & citations'}{pins > 0 && ` · ${pins}/16`}
                 </button>
@@ -179,6 +198,16 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
                     </>}
                 </div>}
               </>}
+              {plainOnly && <small>Mail with temporary agents cannot carry task restrictions or protected references.</small>}
+              {protectedDraft && <>
+                <div role="alert">This protected draft cannot be sent to the selected audience.</div>
+                <button className="danger" onClick={() => edit({ ...blank, reply: undefined })}>Discard protected draft</button>
+              </>}
+              {mixed && roster && !pending && <label className="check audience-note">
+                <input type="checkbox" checked={confirmed === roster.roster_version}
+                  onChange={e => setConfirmed(e.target.checked ? roster.roster_version : undefined)} />
+                Include {temporary.length} temporary {temporary.length === 1 ? 'recipient' : 'recipients'} in this broadcast
+              </label>}
             </fieldset>
             {oversized && <p role="alert">Use at most 65,536 UTF-8 bytes.</p>}
             {pins > 16 && <p role="alert">Remove citations to keep 16 versions or fewer.</p>}
@@ -202,5 +231,33 @@ export function Mailbox({ session, active }: { session: Session; active: boolean
           {session.has('receipts') && <MailDetails mail={receipt} />}
         </div>}
       </section>
+  </div>
+}
+
+function CommunicationRoster({ roster, self, disabled, reload }: {
+  roster: Roster; self: string; disabled: boolean; reload: () => void
+}) {
+  return <div className="subpanel">
+    <div className="row">
+      <h3>Roster <span className="count">{roster.members.length}</span></h3>
+      <button className="link" disabled={disabled} onClick={reload}>Refresh roster</button>
+    </div>
+    <details>
+      <summary>View agent profiles</summary>
+      <small>Names can repeat. Address messages by ID.</small>
+      <ol aria-label="Communication roster">
+        {roster.members.map(member => <li key={member.agent_id}>
+          <div className="row">
+            <strong>{member.kind === 'temporary' && <bdi>{member.name}</bdi>} {member.agent_id === self && 'You'}</strong>
+            <span className="kind">{member.kind}</span>
+          </div>
+          <code>{member.agent_id}</code>
+          {member.kind === 'temporary' && <>
+            <p dir="auto" translate="no">{member.description}</p>
+            <small>Expires {dateLabel(member.expires_at)}</small>
+          </>}
+        </li>)}
+      </ol>
+    </details>
   </div>
 }

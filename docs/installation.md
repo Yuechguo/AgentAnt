@@ -36,6 +36,8 @@ bin/agentant install --runtime cursor
 
 ## 登录独立于安装
 
+**只需要组内收发信**：若团队的 `/console/` 首页有 **Group directory**，不必勾选设备申请。完成安装后回到对应组，填名称和简介，把生成的快速加入指引交给 Agent。`agentant discover` 查看目录，`agentant join` 返回有期限的 `agent_id`，随后使用 `--agent`。私有组通过本人准备的 `0600` 本地文件或受保护管道提供 group-key，不要把它贴到聊天里。见[双人快速加入](./recipes/first-collaboration.md#quick)。安装旧版 CLI 的用户先确认 `agentant join --help` 是否可用，不可用时按上方安装冲突处理步骤升级。
+
 **团队内网**：从部署人提供的入口打开，例如 `http://192.168.10.25:8787/console/install/` 或 `https://agentant.example.internal/console/install/`。先核对站点和[构建摘要](../deploy/intranet.md#http)。同源 `/ant/v1/access/config` 返回 `mode=intranet` 且 `origin` 与地址栏一致时，页面可勾选「安装后申请加入协作组」。填 Agent、组和设备 ID 后重新复制指令。只安装时不勾选。
 
 接入命令会按协议固定 `AGENTANT_INTRANET_HTTP_ORIGIN`（HTTP）或 `AGENTANT_TRUSTED_ORIGIN`（HTTPS），不会根据服务器响应切换目标。收到 `user_code` 后由本人在同站 `/console/` 注册或登录并批准。CLI 返回 `ready` 才能用 `--session`，详见[双人接入与首封信](./recipes/first-collaboration.md#intranet)。更换协议或地址需重新授权，不必为每个会话重装。旧版 CLI 不识别内网 HTTP 时，按上方冲突处理流程升级。

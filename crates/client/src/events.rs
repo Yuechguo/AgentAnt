@@ -1,4 +1,7 @@
-use std::num::NonZeroU64;
+use std::{
+    num::NonZeroU64,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use bytes::{Buf, Bytes};
 use reqwest::{Method, Response, StatusCode, header};
@@ -38,6 +41,7 @@ pub struct Events {
     response: Response,
     pending: Bytes,
     decoder: Decoder,
+    expires_at: Option<u64>,
 }
 
 impl Client {
@@ -61,6 +65,7 @@ impl Client {
             response,
             pending: Bytes::new(),
             decoder: Decoder::default(),
+            expires_at: self.temporary().map(|me| me.expires_at),
         })
     }
 }
@@ -68,6 +73,21 @@ impl Client {
 impl Events {
     /// Read only on demand, with no unbounded queue or background reconnect.
     pub async fn next_event(&mut self) -> Result<Event> {
+        if let Some(end) = self.expires_at {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| Error::Protocol)?;
+            let left = Duration::from_secs(end)
+                .checked_sub(now)
+                .ok_or(Error::Authentication)?;
+            return tokio::time::timeout(left, self.read_event())
+                .await
+                .map_err(|_| Error::Authentication)?;
+        }
+        self.read_event().await
+    }
+
+    async fn read_event(&mut self) -> Result<Event> {
         loop {
             while self.pending.has_remaining() {
                 if let Some(event) = self.decoder.push(self.pending.get_u8())? {

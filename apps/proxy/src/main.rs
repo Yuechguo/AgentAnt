@@ -55,9 +55,14 @@ async fn main() -> Result<(), &'static str> {
         return Err("The proxy only accepts a loopback address");
     }
     let login = LoginMode::load()?;
+    let group_key = match env::var("AGENTANT_GROUP_KEY_JOIN").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") if matches!(login, LoginMode::Intranet(_)) => true,
+        _ => return Err("AGENTANT_GROUP_KEY_JOIN=1 requires an intranet HTTP or HTTPS site"),
+    };
     let database = match &login {
         LoginMode::Lab => Database::connect(&url).await,
-        LoginMode::Intranet(_) => Database::connect_intranet(&url).await,
+        LoginMode::Intranet(_) => Database::connect_intranet(&url, group_key).await,
         LoginMode::Enterprise(issuer) => {
             Database::connect_federated(&url, &issuer.policy.issuer).await
         }
@@ -85,7 +90,12 @@ async fn main() -> Result<(), &'static str> {
                 .map_err(|_| "Database deployment and login modes differ")?;
             let intranet = matches!(login, LoginMode::Intranet(_));
             tokio::spawn(workflow_clock(database.clone(), draining.clone()));
-            login.attach(http::router(database, draining.clone(), intranet))
+            login.attach(http::router(
+                database,
+                draining.clone(),
+                intranet,
+                group_key,
+            ))
         }
         _ => return Err("Invalid listener mode"),
     }

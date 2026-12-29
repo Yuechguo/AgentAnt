@@ -5,6 +5,7 @@ pub mod access;
 mod federation;
 mod membership;
 mod portal;
+pub mod quick;
 
 use super::{Database, Tx, db_error};
 use ant_application::{

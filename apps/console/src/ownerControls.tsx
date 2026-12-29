@@ -1,15 +1,17 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import type { Binding, Owner } from './access'
+import type { Binding, GroupSite, Owner } from './access'
 import { explain, ProxyError, uncertain } from './api'
 import type { MailPage } from './controls'
+import { supportGroup } from './groupProtocol'
 import { Icon } from './Icon'
 
-export const tabs = ['Connect', 'Groups', 'Agents & grants', 'Devices'] as const
+export const tabs = ['Connect', 'Directory', 'Groups', 'Agents & grants', 'Devices'] as const
 export type Tab = typeof tabs[number]
-type Intent = { title: string; detail: string; send: () => Promise<string | void>; danger?: boolean }
+type Intent = { title: string; detail: ReactNode; send: () => Promise<string | void>; danger?: boolean }
 type Notice = { text: string; error?: boolean }
 type Account = {
   owner: Owner
+  site?: GroupSite
   revision: number
   go: (page: Tab) => void
   historyAvailable: boolean
@@ -28,7 +30,7 @@ export function useAccount() {
 export function MailButtons({ binding }: { binding: Binding }) {
   const { historyAvailable, openMail } = useAccount()
   return <>
-    {historyAvailable && binding.group_id !== 'fde-support' &&
+    {historyAvailable && !supportGroup(binding.group_id) &&
       <button className="secondary history-link" aria-label={`History for ${binding.agent_id} in ${binding.group_id}`}
         onClick={() => openMail(binding, 'Conversations')}><Icon name="chat" />History</button>}
     <button className="secondary" onClick={() => openMail(binding)}>Open Mail</button>

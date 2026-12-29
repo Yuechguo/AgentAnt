@@ -21,8 +21,10 @@ from sandbox import BIN, ROOT, Lab, clean_env, stop_process
 
 
 class PersistentCluster:
+    group_key = False
+
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp", prefix="aa-pg-")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="aa-pg-")))
         self.env = {**clean_env(self.root), "PGHOST": str(self.root), "AGENTANT_PG_SOCKET": str(self.root)}
         self.addCleanup(self.stop)
         self.init_cluster("pgdata")
@@ -92,6 +94,8 @@ class PersistentCluster:
             options["AGENTANT_INTRANET_HTTP_ORIGIN"] = f"http://{http_ip}:{public}"
         elif intranet == "https":
             options["AGENTANT_INTRANET_ORIGIN"] = f"https://localhost:{public}"
+        if self.group_key:
+            options["AGENTANT_GROUP_KEY_JOIN"] = "1"
         _, port = lab.proxy(AGENTANT_DATABASE_URL=self.db_url(), **options)
         lab.process("ant-worker", "ant_worker", AGENTANT_DATABASE_URL=self.db_url("ant_worker"))
         if not shutil.which("nginx"):

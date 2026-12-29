@@ -1,7 +1,9 @@
 import * as v from 'valibot'
-import { atOrigin } from './accessMode'
-import { connect, operationKey, ProxyError, referrerOptions, segment } from './api'
-import { capabilities, identifier, positive, validIdentifier } from './protocol'
+import { atOrigin } from './accessMode.ts'
+import { checkVersion, connect, operationKey, ProxyError, rateGuard, referrerOptions, segment } from './api.ts'
+import { accessPolicy, directory, policyInput, policyResult, supportGroup,
+  type AccessPolicy, type GroupCard, type PolicyInput } from './groupProtocol.ts'
+import { capabilities, identifier, positive, validIdentifier } from './protocol.ts'
 
 const token = v.pipe(v.string(), v.regex(/^[\x21-\x7e]{1,256}$/))
 const role = v.picklist(['owner', 'member'])
@@ -63,6 +65,7 @@ const errors: Record<number, string> = {
   404: 'Not found or no longer available. Check the ID or refresh your account.',
   409: 'This ID may be taken or access may have changed. Refresh before continuing.',
   410: 'This request has expired. Start a new one.',
+  412: 'The access policy changed. Review the refreshed policy and confirm again.',
   429: 'Too many requests. Wait before trying again.',
 }
 
@@ -74,13 +77,15 @@ function reflects(value: unknown, secret: string): boolean {
 type Auth = { token: string; expires_at: number; denied: () => void }
 
 function transport(origin: string, lifetime: AbortSignal, auth?: Auth) {
+  const cooldown = rateGuard()
   async function request<S extends v.GenericSchema>(method: 'GET' | 'POST' | 'DELETE', path: string,
-    schema: S, body?: object, stop?: AbortSignal): Promise<v.InferOutput<S>> {
+    schema: S, body?: object, stop?: AbortSignal, version?: number): Promise<v.InferOutput<S>> {
     const signals = [lifetime, AbortSignal.timeout(15_000)]
     if (stop) signals.push(stop)
     const signal = AbortSignal.any(signals)
     signal.throwIfAborted()
     if (!atOrigin(origin)) throw new ProxyError('Use the configured intranet console.', 403)
+    cooldown()
     const headers = new Headers({ Accept: 'application/json' })
     if (auth) {
       if (expired(auth.expires_at)) {
@@ -90,8 +95,9 @@ function transport(origin: string, lifetime: AbortSignal, auth?: Auth) {
       headers.set('Authorization', `Bearer ${auth.token}`)
     }
     if (method !== 'GET') {
-      headers.set('Content-Type', 'application/json')
+      if (body !== undefined) headers.set('Content-Type', 'application/json')
       headers.set('Idempotency-Key', operationKey())
+      if (version !== undefined) headers.set('If-Match', `"${version}"`)
     }
     const response = await fetch(`/ant/v1${path}`, {
       method, headers, body: JSON.stringify(body), signal, mode: 'same-origin',
@@ -99,6 +105,7 @@ function transport(origin: string, lifetime: AbortSignal, auth?: Auth) {
     })
     signal.throwIfAborted()
     if (!response.ok) {
+      cooldown(response)
       if (response.status === 401) auth?.denied()
       throw new ProxyError(errors[response.status] ?? `The server returned HTTP ${response.status}.`, response.status)
     }
@@ -116,8 +123,41 @@ function transport(origin: string, lifetime: AbortSignal, auth?: Auth) {
       request('GET', path, schema, undefined, stop),
     post: <S extends v.GenericSchema>(path: string, body: object, schema: S) => request('POST', path, schema, body),
     remove: (path: string, status: string) => request('DELETE', path, v.object({ status: v.literal(status) }), {}),
+    conditional: <S extends v.GenericSchema>(method: 'POST' | 'DELETE', path: string, version: number,
+      schema: S, body?: object) => request(method, path, schema, body, undefined, version),
   }
 }
+
+// The same anonymous client serves the landing page and the signed-in directory.
+// Never reuse a login or Workbench transport for either of these reads.
+export async function intranetFeatures(origin: string, stop: AbortSignal) {
+  const anonymous = transport(origin, stop)
+  const caps = await anonymous.get('/capabilities', capabilities, stop)
+  checkVersion(caps)
+  const site = caps.features.includes('group_key_join') ? {
+    origin, caps,
+    async groups(signal: AbortSignal) {
+      const cards = new Map<string, GroupCard>()
+      let after: string | null = null
+      do {
+        const path: string = `/access/groups${after ? `?after=${segment(after)}` : ''}`
+        const page = await anonymous.get(path, directory, signal)
+        for (const card of page.groups) {
+          if (cards.has(card.group_id) || supportGroup(card.group_id)) {
+            throw new ProxyError('The directory changed. Refresh before joining.')
+          }
+          cards.set(card.group_id, card)
+        }
+        after = page.next_cursor
+        if (after && after !== page.groups.at(-1)?.group_id) throw new ProxyError('Invalid directory cursor.')
+      } while (after)
+      return [...cards.values()]
+    },
+  } : undefined
+  return { site, history: caps.features.includes('conversation_history') }
+}
+
+export type GroupSite = NonNullable<Awaited<ReturnType<typeof intranetFeatures>>['site']>
 
 export async function authenticate(origin: string, mode: LoginMode, owner_id: string, password: string,
   device_id: string, lifetime: AbortSignal, denied: () => void) {
@@ -139,13 +179,39 @@ export async function authenticate(origin: string, mode: LoginMode, owner_id: st
 // session does not inherit Owner authorization when the Workbench opens.
 function ownerClient(origin: string, lifetime: AbortSignal, account: Omit<v.InferOutput<typeof login>, 'token'>,
   proof: string, denied: () => void) {
-  const { get, post, remove } = transport(origin, lifetime, { token: proof, expires_at: account.expires_at, denied })
+  const { get, post, remove, conditional } = transport(origin, lifetime, { token: proof, expires_at: account.expires_at, denied })
   return {
     account, lifetime,
     logout: () => remove(`/logins/${segment(account.login_id)}`, 'logged_out'),
-    async supportsHistory(stop: AbortSignal) {
-      const caps = await transport(origin, lifetime).get('/capabilities', capabilities, stop)
-      return caps.features.includes('conversation_history')
+    groupAccess(site: GroupSite, group: string) {
+      if (site.origin !== origin || !site.caps.features.includes('group_key_join') || supportGroup(group)) {
+        throw new ProxyError('Quick joining is unavailable for this group.', 403)
+      }
+      const path = `/groups/${segment(group)}`
+      async function update(current: AccessPolicy, change: PolicyInput | { revoke_all: boolean }) {
+        const rotate = 'revoke_all' in change
+        if (current.group_id !== group || (!rotate && !v.is(policyInput, change))) {
+          throw new ProxyError('Check this group’s access settings.', 400)
+        }
+        const result = await conditional('POST', `${path}/${rotate ? 'group-key/rotate' : 'access-policy'}`,
+          current.version, policyResult, change)
+        const mode = rotate ? current.mode : change.mode
+        if (result.group_id !== group || result.mode !== mode || result.version <= current.version ||
+            (result.group_key && (mode !== 'private' || (!rotate && current.mode === mode)))) {
+          throw new ProxyError('Could not verify the new policy. Refresh and check the current key generation.')
+        }
+        return result
+      }
+      return {
+        async read(stop: AbortSignal) {
+          const policy = await get(`${path}/access-policy`, accessPolicy, stop)
+          if (policy.group_id !== group) throw new ProxyError('The policy does not match this group.')
+          return policy
+        },
+        update,
+        remove: (version: number, id: string) => conditional('DELETE', `${path}/participants/${segment(id)}`,
+          version, v.strictObject({ status: v.literal('removed') })),
+      }
     },
     async directory(stop: AbortSignal) {
       const [mine, { agents }, pending] = await Promise.all([
@@ -226,7 +292,7 @@ function ownerClient(origin: string, lifetime: AbortSignal, account: Omit<v.Infe
         const session = await connect(issued.token, signal, () => {
           stop.abort()
           revoked()
-        })
+        }, fetch, false, origin)
         signal.throwIfAborted()
         const bound = session.binding
         if (bound.group_id !== group_id || bound.agent_id !== agent_id ||

@@ -23,14 +23,17 @@ impl Database {
         let started = Instant::now();
         let mut conn = self.0.acquire().await.map_err(db_error)?;
         let pool_wait = started.elapsed();
-        let outcome: String = sqlx::query_scalar("SELECT public.admit_request($1, $2, $3)")
+        let outcome: String = sqlx::query_scalar("SELECT public.admit_request($1, $2, $3, $4)")
             .bind(session.digest())
+            .bind(session.signer().map(|key| key.as_slice()))
             .bind(lane)
             .bind(request_id)
             .fetch_one(&mut *conn)
             .await
             .map_err(db_error)?;
-        // Only constant reason labels can reach the operational counters.
+        // Admission does not authorize "unbound". Besides Owner requests,
+        // this includes a retry of a previously committed signed leave.
+        // The handler always verifies the binding or the original receipt.
         let rejected = match outcome.as_str() {
             "admitted" | "unbound" => None,
             "group_rate" => Some("group_rate"),

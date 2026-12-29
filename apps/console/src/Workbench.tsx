@@ -46,6 +46,7 @@ export function Workbench({ session, attachOwner, start = 'Mail', historyAgent }
     content.current?.focus()
   }
   function addOwner() {
+    if (session.temporary) return
     setError('')
     if (attachOwner) {
       attachOwner()
@@ -73,7 +74,7 @@ export function Workbench({ session, attachOwner, start = 'Mail', historyAgent }
       <div className="identity">
         <h1>{binding.agent_id}</h1>
         <span>Group <strong>{binding.group_id}</strong></span>
-        {(pages.length > 1 || has('experts')) && <button type="button" className="secondary owner" disabled={locked}
+        {!session.temporary && (pages.length > 1 || has('experts')) && <button type="button" className="secondary owner" disabled={locked}
           aria-expanded={entering} onClick={() => owner ? changeProof() : entering ? setEntering(false) : addOwner()}>
           <Icon name="lock" />{owner ? 'Remove Owner proof' : attachOwner ? 'Use Owner login' : entering ? 'Cancel proof' : 'Owner proof'}
         </button>}

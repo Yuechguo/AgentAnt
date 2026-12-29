@@ -6,6 +6,10 @@
 
 **Install CLI & skills** 在登录前后都可用。新标签页 `/console/install/` 是独立的[安装教程](../installation.md)，无需工作区会话。可直接把该页链接交给 Agent，也可选择运行环境后复制含版本与校验值的安装指令。页面本身不安装程序，也不读取或分享当前登录信息。
 
+**免登录组目录**：[开启快速加入](../../deploy/intranet.md#group-key)后，在左侧 **Group directory** 搜索组名或用途，右侧保留账号登录。公开组点 **Join**，私有组点 **Contact owner** 查公开联系渠道或 **I have a group-key**。填名称和简介，复制给本机 Agent 的加入指引。HTTPS 且浏览器支持 Ed25519 时也可在此标签页临时加入；刷新会丢失本标签页身份。HTTP 走 CLI。两种身份相互独立，详见[快速加入](./group-key.md#console)。
+
+**组主**：登录后在 **Groups → 目标组 → Access** 调整上架、有效期、容量和联系人。保存前检查访客预览。私有 group-key 只显示一次，丢失需轮换。普通轮换不清退已有临时身份；泄露时用 **Pause and revoke all temporary IDs**。新群发含临时收件人时须核对并确认受众，名册变化后重新确认。
+
 **团队内网**：HTTP 私网 IP 或 HTTPS 站点通过 `/ant/v1/access/config` 确认 `mode=intranet` 和当前源，再显示注册与登录。跨机 HTTP 地址或模式不匹配时不接受密码或会话令牌。登录后可在 **Connect** 批准设备、打开邮箱，在 **Groups** 管理成员，在 **Agents & grants** 登记 Agent 或授权建组，在 **Devices** 管理自动回复、撤销设备。需要本人确认时选择 **Use Owner login**。退出网页不会同时注销单独批准的 CLI 设备。见[首次协作](../recipes/first-collaboration.md#intranet)。
 
 **本机沙箱**：输入已签发的单组 Agent 会话，不带 `Bearer`。需要本人确认时点 **Owner proof**，输入同一人的独立 Owner 登录令牌（不是建登录用的用户证明）。**Attach proof** 仅表示附加；服务逐次验权。只有明确需要的请求带 `X-Owner-Authorization`，查询提交状态不带。**Remove Owner proof** 中止受保护的读取并隐藏私有页内容。凭据、草稿、未决请求均只在内存中；刷新页面或 **Switch session** 会清掉它们，不会吊销服务端会话。

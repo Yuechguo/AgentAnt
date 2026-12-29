@@ -10,12 +10,17 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use ant_client::{Client, DeviceSession, Enrollment, Error, Grant, Login, Session, SkillPackage};
-use serde::{Deserialize, Serialize};
+use ant_client::{
+    Client, DeviceSession, Enrollment, Error, Grant, Login, Session, SkillPackage, Zeroizing,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{CliError, CliResult};
+
+mod temporary;
+pub use temporary::{TemporaryStore, group_key};
 
 const MAX_STORE: u64 = 4 * 1024 * 1024;
 const UNSAFE: Error = Error::InvalidInput(
@@ -266,22 +271,28 @@ impl Store {
     }
 
     fn load(&self) -> CliResult<Data> {
+        let data = self.read_json()?.unwrap_or_else(|| Data {
+            origin: self.origin.clone(),
+            profiles: Vec::new(),
+            pending: Vec::new(),
+            devices: Vec::new(),
+        });
+        data.validate(self)?;
+        Ok(data)
+    }
+
+    fn read_json<T: DeserializeOwned>(&self) -> CliResult<Option<T>> {
         let Some(file) = existing(&self.path, self.uid, false)? else {
-            return Ok(Data {
-                origin: self.origin.clone(),
-                profiles: Vec::new(),
-                pending: Vec::new(),
-                devices: Vec::new(),
-            });
+            return Ok(None);
         };
-        let mut bytes = Vec::new();
+        let mut bytes = Zeroizing::new(Vec::new());
         file.take(MAX_STORE + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_STORE {
             return Err(CliError::Store);
         }
-        let data: Data = serde_json::from_slice(&bytes).map_err(|_| CliError::Store)?;
-        data.validate(self)?;
-        Ok(data)
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| CliError::Store)
     }
 
     pub fn read(&self) -> CliResult<Data> {
@@ -323,7 +334,11 @@ impl Store {
         let mut data = self.load()?;
         change(&mut data)?;
         data.validate(self)?;
-        let bytes = serde_json::to_vec(&data).map_err(|_| CliError::Store)?;
+        self.save_json(&data)
+    }
+
+    fn save_json(&self, data: &impl Serialize) -> CliResult<()> {
+        let bytes = Zeroizing::new(serde_json::to_vec(data).map_err(|_| CliError::Store)?);
         if bytes.len() as u64 > MAX_STORE {
             return Err(CliError::Store);
         }

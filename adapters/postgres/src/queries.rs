@@ -126,7 +126,7 @@ impl Queries for Database {
 
     async fn events(&self, session: &SessionKey, after: Option<Uuid>) -> Result<Vec<Hint>> {
         let (tx, view) = self.authenticated(session).await?;
-        Self::event_page(tx, view, after).await
+        Self::event_page(tx, view, after, session.signer().is_some()).await
     }
 }
 
@@ -142,10 +142,16 @@ impl Database {
     ) -> Result<(T, Vec<Hint>)> {
         let (tx, view) = self.authenticated(session).await?;
         let watch = subscribe(signals::route(view.subject.view_id));
-        Ok((watch, Self::event_page(tx, view, after).await?))
+        let page = Self::event_page(tx, view, after, session.signer().is_some()).await?;
+        Ok((watch, page))
     }
 
-    async fn event_page(mut tx: Tx, view: VerifiedView, after: Option<Uuid>) -> Result<Vec<Hint>> {
+    async fn event_page(
+        mut tx: Tx,
+        view: VerifiedView,
+        after: Option<Uuid>,
+        temporary: bool,
+    ) -> Result<Vec<Hint>> {
         let a = view.subject;
         let start: i64 = if let Some(cursor) = after {
             sqlx::query_scalar(
@@ -179,6 +185,9 @@ impl Database {
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
+        if temporary {
+            crate::signed::still_live(&mut tx, a.view_id).await?;
+        }
         tx.commit().await.map_err(db_error)?;
         Ok(hints
             .into_iter()

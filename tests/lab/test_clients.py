@@ -14,7 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from sandbox import BIN, ROOT, clean_env, disposable, stop_process
+from sandbox import BIN, LAB_PARENT, ROOT, clean_env, disposable, stop_process
 from tests.contracts.check import sample, spec, validator
 from tests.ha.local import request
 from tests.isolation.oracle import assert_deliveries
@@ -178,7 +178,7 @@ class Launcher(unittest.TestCase):
                 self.assertTrue(chunk, "Sandbox exited before announcing its loopback URL")
                 output.extend(chunk)
         info = output.decode()
-        root = Path(re.search(r"(/tmp/ant-lab-[\w-]+)/\{", info)[1])
+        root = Path(re.search(rf"({re.escape(LAB_PARENT)}/ant-lab-[\w-]+)/\{{", info)[1])
         self.assertEqual(root.stat().st_mode & 0o777, 0o700)
         names = ["route-a", "cache-b", "review-c", "isolated", "user-a", "user-b", "user-c",
                  "owner-a", "owner-b", "owner-c"]
@@ -268,7 +268,7 @@ class Launcher(unittest.TestCase):
             self.assertEqual(manuals[name], (ROOT / path).read_bytes())
         # Only run the recipe after matching it to this reviewed checkout.
         recipe, = re.findall(r"```bash\n(.*?)\n```", manuals["agentant-install"].decode(), re.S)
-        home = Path(self.enterContext(TemporaryDirectory(dir="/tmp", prefix="ant-client-")))
+        home = Path(self.enterContext(TemporaryDirectory(prefix="ant-client-")))
         origin = f"http://127.0.0.1:{port}"
         env = {**clean_env(home), "origin": origin, "runtime": "cursor",
                "arch": release["arch"], "sha256": release["sha256"]}

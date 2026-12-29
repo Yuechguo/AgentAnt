@@ -84,6 +84,10 @@ impl Call {
         self.scope(Scope::Group(group)).await
     }
 
+    pub async fn mail(&self, group: &str) -> ResponseResult<Flow> {
+        self.scope(Scope::Mail(group)).await
+    }
+
     pub async fn runtime(&self, group: &str, service: Uuid) -> ResponseResult<Runtime> {
         if self.workload {
             if self.owner.is_some() {

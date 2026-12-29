@@ -13,7 +13,7 @@ git = "2.43.0"
 make = "4.3"
 protocol = "0.1.0"
 event_schema = 1
-migration = "0023_listener_login"
+migration = "0025_signed_mail"
 
 # Reference sources from the design only, NOT installed or approved providers.
 [references]

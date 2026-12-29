@@ -91,6 +91,37 @@ INTRANET = {
 }
 INTRANET_PUBLIC = {route for route, (_, scope, _) in INTRANET.items() if scope == "public"}
 INTRANET_PATHS = {path for _, path in INTRANET}
+
+# group-key.yaml has its own opt-in boundary. Its directory is the only
+# anonymous addition; a signature is never an alternative to an Owner login.
+DIRECTORY = ("get", "/ant/v1/access/groups")
+GROUP_KEY = {
+    DIRECTORY: ("access_groups", ()),
+    ("post", "/ant/v1/access/groups/{g}/join"): ("access_join", ("groupSignature",)),
+    ("get", "/ant/v1/access/participant"): ("access_participant", ("groupSignature",)),
+    ("delete", "/ant/v1/access/participant"): ("leave_participant", ("groupSignature",)),
+    ("get", "/ant/v1/groups/{g}/roster"): ("roster", ("syntheticBearer", "groupSignature")),
+    ("get", "/ant/v1/groups/{g}/access-policy"): ("get_access_policy", ("ownerBearer",)),
+    ("post", "/ant/v1/groups/{g}/access-policy"): ("set_access_policy", ("ownerBearer",)),
+    ("post", "/ant/v1/groups/{g}/group-key/rotate"): ("rotate_group_key", ("ownerBearer",)),
+    ("delete", "/ant/v1/groups/{g}/participants/{id}"): ("remove_participant", ("ownerBearer",)),
+}
+GROUP_KEY_PATHS = {path for _, path in GROUP_KEY}
+SIGNED_MAIL = {
+    **{name: LEGACY[name] for name in ("send_message", "inbox", "events", "resolve")},
+    "inbox_offset": ("post", "/ant/v1/groups/{g}/inbox/offset"),
+    "list_threads": ("get", "/ant/v1/groups/{g}/threads"),
+    "thread_messages": ("get", "/ant/v1/groups/{g}/threads/{id}/messages"),
+    "message_receipts": ("get", "/ant/v1/groups/{g}/messages/{id}/receipts"),
+    "delivery_receipt": ("post", "/ant/v1/groups/{g}/deliveries/{id}/receipts"),
+}
+SIGNED_REQUESTS = {"send_message": "SignedSendMessage", "resolve": "SignedMailOperation"}
+SIGNATURE_HEADERS = {
+    "AgentAnt-Public-Key": "SigningKey", "Signature-Input": "SignatureInput",
+    "Signature": "Signature", "Content-Digest": "ContentDigest",
+}
+SIGNATURE_HEADER_NAMES = {name.lower() for name in SIGNATURE_HEADERS}
+SYNTHETIC_GROUP_KEY = "-_" * 21 + "A"  # Canonical unpadded Base64url, not a credential.
 FEATURES = [
     "direct_messages", "inbox", "claim", "resolve", "events", "identity",
     "group_messages", "task_messages", "message_threads", "conversation_history",
@@ -98,25 +129,26 @@ FEATURES = [
     "experts", "model_controls", "pinned_references", "audit", "registry", "workflows",
 ]
 # Do not export a partial API that still advertises all the capabilities.
-REQUIRED_PARTS = {"contexts", "experts", "intranet", "knowledge", "library", "models", "receipts", "tasks",
-                  "registry", "workflows"}
+REQUIRED_PARTS = {"contexts", "experts", "group-key", "intranet", "knowledge", "library", "models",
+                  "receipts", "tasks", "registry", "workflows"}
 MIGRATIONS = (
     "0001_collaboration", "0002_identity", "0003_jobs", "0004_mail", "0005_flow", "0006_knowledge",
     "0007_tasks", "0008_receipts", "0009_contexts", "0010_experts", "0011_library", "0012_models",
     "0013_references", "0014_limits", "0015_follow", "0016_answer_evidence",
     "0017_notifications", "0018_registry", "0019_workflows", "0020_federation",
-    "0021_team_portal", "0022_intranet", "0023_listener_login",
+    "0021_team_portal", "0022_intranet", "0023_listener_login", "0024_group_key", "0025_signed_mail",
 )
 
-# Production edges only. A new workspace member requires an explicit decision
-# about which side of the application/adapter boundary it belongs on.
+# Production edges, plus dev edges involving ant-signatures. A new workspace
+# member requires an explicit decision about the application/adapter boundary.
 EDGES = {
-    "ant-mail": set(), "ant-tasks": set(), "ant-ports": set(), "ant-client": {"ant-ports"},
+    "ant-mail": set(), "ant-tasks": set(), "ant-ports": set(), "ant-signatures": set(),
+    "ant-client": {"ant-ports", "ant-signatures"},
     "ant-application": {"ant-mail", "ant-tasks", "ant-ports"},
     "ant-postgres": {"ant-application", "ant-tasks", "ant-ports", "ant-memory"},
     "ant-knowledge": {"ant-ports"}, "ant-memory": {"ant-ports"},
     "ant-cli": {"ant-client"}, "ant-worker": {"ant-postgres"},
-    "ant-proxy": {"ant-application", "ant-postgres", "ant-ports"},
+    "ant-proxy": {"ant-application", "ant-postgres", "ant-ports", "ant-signatures"},
     "ant-collector": {"ant-knowledge", "ant-ports"},
 }
 CORE = {"ant-mail", "ant-tasks", "ant-ports", "ant-application"}
@@ -133,15 +165,17 @@ def check_dependencies():
     ))
     packages = {pkg["name"]: pkg for pkg in metadata["packages"]}
     require(packages.keys() == EDGES.keys(), "Update the workspace dependency policy")
+    require(Path(packages["ant-signatures"]["manifest_path"]).resolve() == ROOT / "crates/signatures/Cargo.toml",
+            "ant-signatures must live in crates/signatures")
     for name, pkg in packages.items():
         for dep in pkg["dependencies"]:
-            if dep["kind"] == "dev":
-                continue
             target = dep["name"]
+            if dep["kind"] == "dev" and "ant-signatures" not in (name, target):
+                continue
             edge = f"{name} -> {target}"
             if "path" in dep or target in packages:
                 require(target in EDGES[name], f"Disallowed workspace dependency: {edge}")
-                require(Path(dep["path"]).resolve() == Path(packages[target]["manifest_path"]).parent,
+                require(dep.get("path") and Path(dep["path"]).resolve() == Path(packages[target]["manifest_path"]).parent,
                         f"Not the workspace package: {edge}")
             elif name in CORE:
                 require(target in {"async-trait", "serde", "serde_json", "sha2", "thiserror", "uuid"},
@@ -191,27 +225,48 @@ def add_part(doc, part, filename):
     components = part.get("components", {})
     require(isinstance(components, dict) and components.keys() <= {"schemas", "parameters", "responses"},
             f"Unexpected component section in {filename}")
+    inventory = {"intranet.yaml": INTRANET, "group-key.yaml": GROUP_KEY}.get(filename)
     for path, methods in part["paths"].items():
         require(isinstance(methods, dict) and methods and all(isinstance(op, dict) for op in methods.values()),
                 f"Expected operations in {filename}: {path}")
-        if filename != "intranet.yaml":
-            require(path not in INTRANET_PATHS and (path.startswith(("/ant/v1/groups/{g}/", "/ant/v1/me/"))
-                    or path == "/ant/v1/groups/{g}"), f"Not a collaboration route in {filename}: {path}")
-            for op in methods.values():
+        if inventory is None:
+            require(path not in INTRANET_PATHS | GROUP_KEY_PATHS
+                    and (path.startswith(("/ant/v1/groups/{g}/", "/ant/v1/me/")) or path == "/ant/v1/groups/{g}"),
+                    f"Not a collaboration route in {filename}: {path}")
+            for verb, op in methods.items():
                 security = op.get("security", doc.get("security"))
                 require(security and all(security) and "x-intranet-only" not in op,
                         f"Unexpected access policy in {filename}: {path}")
-    if filename == "intranet.yaml":
+                if any("groupSignature" in scope for scope in security):
+                    require(filename == "receipts.yaml" and SIGNED_MAIL.get(op.get("operationId")) == (verb, path),
+                            f"Unexpected signed mail in {filename}: {path}")
+    if inventory is not None:
         routes = {(verb, path): op.get("operationId")
                   for path, methods in part["paths"].items() for verb, op in methods.items()}
-        require(routes == {route: name for route, (name, _, _) in INTRANET.items()},
-                "Missing or unexpected intranet operation")
+        require(routes == {route: entry[0] for route, entry in inventory.items()},
+                f"Missing or unexpected operation in {filename}")
     for group, incoming in (("paths", part["paths"]), *components.items()):
         dest = doc["paths"] if group == "paths" else doc["components"][group]
         require(isinstance(incoming, dict), f"Expected {group} mapping in {filename}")
         conflicts = dest.keys() & incoming.keys()
         require(not conflicts, f"Duplicate {group} in {filename}: {sorted(conflicts)}")
         dest.update(incoming)
+
+
+def add_signed_mail(doc):
+    """Expand only the base's four opt-in alternatives. Fragments cannot patch legacy operations."""
+    extensions = doc.pop("x-signed-mail", {})
+    require(isinstance(extensions, dict) and extensions.keys() == SIGNED_MAIL.keys() & LEGACY.keys(),
+            "Missing or unexpected signed base mail operation")
+    for name, extra in extensions.items():
+        verb, path = LEGACY[name]
+        op = doc["paths"][path][verb]
+        require(isinstance(extra, dict) and extra.keys() <= {"parameters", "requestSchema"}
+                and isinstance(extra.get("parameters"), list), f"Invalid signed mail extension: {name}")
+        op["security"] = [*op.get("security", doc["security"]), {"groupSignature": []}]
+        op["parameters"] = [*op.get("parameters", []), *extra["parameters"]]
+        if "requestSchema" in extra:
+            op["x-signed-request-schema"] = extra["requestSchema"]
 
 
 @cache
@@ -228,6 +283,7 @@ def spec(name):
         require(not missing, f"Missing collaboration fragments: {sorted(missing)}")
         for path in parts:
             add_part(doc, load_yaml(path), path.name)
+        add_signed_mail(doc)
     # Resolve after merging: a part may use base or cross-part components.
     ops = check_document(doc)
     if name == "ant":
@@ -254,10 +310,11 @@ def check_refs(doc, node, in_schema=False):
             ref(doc, node["$ref"])
             if in_schema:
                 require(node["$ref"].startswith("#/components/schemas/"), f"Not a schema: {node['$ref']}")
-        if "schema" in node:
-            Draft202012Validator.check_schema(node["schema"])
+        schema_keys = {"schema", "x-event-schema", "x-signed-request-schema", "x-replay-schema"}
+        for key in node.keys() & schema_keys:
+            Draft202012Validator.check_schema(node[key])
         for key, child in node.items():
-            check_refs(doc, child, in_schema or key in {"schemas", "schema", "x-event-schema"})
+            check_refs(doc, child, in_schema or key == "schemas" or key in schema_keys)
     elif isinstance(node, list):
         for child in node:
             check_refs(doc, child, in_schema)
@@ -270,6 +327,22 @@ FORMATS = FormatChecker()
 def intranet_password(value):
     # JSON Schema minLength/maxLength count Unicode code points, not UTF-8 bytes.
     return not isinstance(value, str) or 12 <= len(value.encode("utf-8")) <= 128
+
+
+@FORMATS.checks("agentant-signature-input")
+def signature_lifetime(value):
+    if not isinstance(value, str):
+        return True
+    times = re.search(r";created=([0-9]{1,15});expires=([0-9]{1,15});", value)
+    return times is not None and int(times[2]) == int(times[1]) + 60
+
+
+@FORMATS.checks("agentant-policy-match")
+def policy_version(value):
+    if not isinstance(value, str):
+        return True
+    quoted = re.fullmatch(r'"([0-9]{1,19})"', value)
+    return quoted is not None and int(quoted[1]) <= 2**63 - 1
 
 
 def validator(doc, schema):
@@ -336,7 +409,7 @@ def check_document(doc):
                     f"Invalid response status: {key}")
             require(any(code.startswith("2") for code in responses), f"No success response: {key}")
             route = (method, path)
-            if route in LEGACY_PUBLIC or route in INTRANET_PUBLIC:
+            if route in LEGACY_PUBLIC or route in INTRANET_PUBLIC or route == DIRECTORY:
                 require(op.get("security") == [], f"Expected explicit public access: {key}")
             else:
                 security = op.get("security", doc.get("security"))
@@ -354,25 +427,118 @@ def check_document(doc):
     return ops
 
 
+def check_group_key_parameters(doc, route, op, security, params):
+    """Check conditional headers against the actual authentication alternatives, not the URL prefix."""
+    name = op["operationId"]
+    method, _ = route
+    headers = {p["name"]: p for p in params if p["in"] == "header"}
+    query = {p["name"]: p for p in params if p["in"] == "query"}
+    queries = {
+        "access_groups": {"after", "limit"},
+        "inbox": {"after", "pending", "task_id", "limit", "wait_ms"},
+        "list_threads": {"after", "limit"}, "thread_messages": {"after", "limit", "order"},
+    }
+    require(query.keys() == queries.get(name, set()) and not any(p.get("required") for p in query.values()),
+            f"Unexpected query parameters: {name}")
+    if route == DIRECTORY:
+        require(query["after"]["schema"] == {"$ref": "#/components/schemas/Identifier"}
+                and query["limit"]["schema"] == {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+                "Wrong group directory cursor or limit")
+        require(op.get("x-forbidden-headers") == ["Authorization", "X-Owner-Authorization"],
+                "The directory must reject Bearer credentials")
+    if name == "inbox":
+        require(query["task_id"].get("x-forbidden-for") == "groupSignature", "Signed task filter allowed")
+
+    expected = set() if method == "get" else {"Idempotency-Key"}
+    if name == "events":
+        expected.add("Last-Event-ID")
+    if name in {"send_message", "set_access_policy", "rotate_group_key", "remove_participant"}:
+        expected.add("If-Match")
+    signed = {"groupSignature": []}
+    if signed in security:
+        expected.update(SIGNATURE_HEADERS)
+        if method != "post":
+            expected.remove("Content-Digest")
+    require(headers.keys() == expected, f"Missing or unexpected headers: {name}")
+    for field in expected & SIGNATURE_HEADERS.keys():
+        param = headers[field]
+        required = security == [signed]
+        require(param.get("required") is required
+                and param.get("x-required-for") == (None if required else "groupSignature")
+                and param["schema"] == {"$ref": "#/components/schemas/" + SIGNATURE_HEADERS[field]},
+                f"Wrong signature header: {name}.{field}")
+    if "Idempotency-Key" in expected:
+        require(headers["Idempotency-Key"] == doc["components"]["parameters"]["Key"]
+                and headers["Idempotency-Key"].get("required") is True, f"Wrong idempotency key: {name}")
+    if name == "events":
+        last = headers["Last-Event-ID"]
+        require(not last.get("required") and last["schema"] == {"$ref": "#/components/schemas/UUID"},
+                "Wrong Last-Event-ID")
+    if "If-Match" in expected:
+        match = headers["If-Match"]
+        roster = name == "send_message"
+        require(match.get("required") is (not roster) and "412" in op["responses"]
+                and match.get("x-required-feature") == ("group_key_join" if roster else None)
+                and match.get("x-required-when") == ("new-group-with-temporary-recipients" if roster else None),
+                f"Wrong If-Match precondition: {name}")
+        wire = validator(doc, match["schema"])
+        good = ("a0" * 32,) if roster else ("0", "12", str(2**63 - 1))
+        bad = ("", "*", "A" * 64, "a" * 63, "a" * 65, "12" if roster else "a" * 64, "01", "-1", str(2**63))
+        require(all(wire.is_valid(f'"{v}"') and not wire.is_valid(v) for v in good)
+                and not any(wire.is_valid(f'"{v}"') for v in bad)
+                and not any(wire.is_valid(v) for v in ("*", f'W/"{good[0]}"', f'"{good[0]}"\n', 1, None)),
+                f"Expected a single quoted version: {name}")
+
+
 def check_public(doc, ops):
     require(LEGACY.items() <= ops.items(), "Missing or changed legacy operation")
+    require(doc["security"] == [{"syntheticBearer": []}], "Changed global Agent authentication")
     if INTRANET_PATHS & doc["paths"].keys():
         require(all(ops.get(name) == route for route, (name, _, _) in INTRANET.items()),
                 "Incomplete intranet operation inventory")
-    discovery = json_wire(doc, doc["paths"]["/ant/v1/capabilities"]["get"]["responses"]["200"])
+    bundled = "x-signed-mail" not in doc
+    if bundled or GROUP_KEY_PATHS & doc["paths"].keys():
+        require(bundled and all(ops.get(name) == route for route, (name, _) in GROUP_KEY.items())
+                and SIGNED_MAIL.items() <= ops.items(), "Incomplete group-key or signed mail inventory")
+    capabilities = doc["paths"]["/ant/v1/capabilities"]["get"]
+    discovery = json_wire(doc, capabilities["responses"]["200"])
     require(discovery.is_valid(sample("capabilities")) and sample("capabilities")["features"] == FEATURES
             and doc["components"]["schemas"]["Capabilities"]["properties"]["features"]["examples"] == [FEATURES],
             "Unexpected public features")
+    require(capabilities.get("x-conditional-features") ==
+            {"group_key_join": {"mode": "intranet", "when": "AGENTANT_GROUP_KEY_JOIN=1"}}
+            and "group_key_join" not in FEATURES
+            and discovery.is_valid({**sample("capabilities"), "features": [*FEATURES, "group_key_join"]}),
+            "group_key_join must be opt-in and intranet-only")
     for scheme in ("syntheticProof", "ownerBearer", "syntheticBearer", "runtimeBearer"):
         auth = doc["components"]["securitySchemes"][scheme]
         require(auth["type"] == "http" and auth["scheme"] == "bearer", f"Wrong authentication: {scheme}")
+    proof = doc["components"]["securitySchemes"].get("groupSignature", {})
+    require(proof.get("type") == "apiKey" and proof.get("in") == "header" and proof.get("name") == "Signature"
+            and proof.get("x-intranet-only") is True and proof.get("x-required-feature") == "group_key_join"
+            and proof.get("x-forbidden-headers") == ["Authorization", "X-Owner-Authorization", "Cookie"]
+            and proof.get("x-lifetime-seconds") == 60
+            and proof.get("x-covered-components") == ["@method", "@target-uri", "agentant-public-key",
+                                                      "content-digest", "idempotency-key", "if-match", "last-event-id"],
+            "Wrong intranet signature profile")
 
     for name, (method, path) in ops.items():
         op = doc["paths"][path][method]
         route = (method, path)
+        require(op.get("operationId") == name, f"Moved operation: {name}")
         created = name in LEGACY and method == "post" and name not in {"resolve", "claim_item"}
         success = "201" if created else "200"
-        if path in INTRANET_PATHS or path.startswith("/ant/v1/access/"):
+        if path in GROUP_KEY_PATHS:
+            require(route in GROUP_KEY and name == GROUP_KEY[route][0], f"Unexpected group-key route: {name}")
+            security = [{scope: []} for scope in GROUP_KEY[route][1]]
+            success = "201" if method == "post" else "200"
+            require("security" in op and op.get("x-intranet-only") is True
+                    and op.get("x-required-feature") == "group_key_join", f"Missing group-key opt-in: {name}")
+            require(("requestBody" in op) == (method == "post"), f"Wrong group-key body: {name}")
+            if name == "access_join":
+                require({"401", "403", "404", "409", "429", "503"} <= op["responses"].keys(),
+                        "Missing safe join failure")
+        elif path in INTRANET_PATHS or path.startswith("/ant/v1/access/"):
             require(route in INTRANET and INTRANET[route][0] == name, f"Unexpected intranet route: {name}")
             _, scope, success = INTRANET[route]
             security = [] if route in INTRANET_PUBLIC else [{scope: []}]
@@ -394,12 +560,31 @@ def check_public(doc, ops):
             security = [{"syntheticBearer": []}, {"runtimeBearer": []}]
         else:
             security = [{"syntheticBearer": []}]
-        require(op.get("security", doc["security"]) == security, f"Wrong bearer scope: {name}")
+        if route not in INTRANET and route not in GROUP_KEY:
+            require("x-intranet-only" not in op and "x-required-feature" not in op, f"Changed old mode: {name}")
+        if bundled and name in SIGNED_MAIL:
+            security.append({"groupSignature": []})
+        require(op.get("security", doc["security"]) == security, f"Wrong authentication scope: {name}")
+        if bundled and name in SIGNED_REQUESTS:
+            require(op.get("x-signed-request-schema") == {"$ref": "#/components/schemas/" + SIGNED_REQUESTS[name]},
+                    f"Wrong signed mail scope: {name}")
+        else:
+            require("x-signed-request-schema" not in op, f"Unexpected signed mail schema: {name}")
         if route not in LEGACY_PUBLIC:
             for code, response in op["responses"].items():
                 if not code.startswith("2"):
                     require(response == {"$ref": "#/components/responses/Error"}, f"Unsafe {code} response: {name}")
         require({code for code in op["responses"] if code.startswith("2")} == {success}, f"Wrong status: {name}")
+        if route in GROUP_KEY:
+            response = op["responses"][success]
+            require(response["content"].keys() == {"application/json"}
+                    and (method != "post" or op["requestBody"]["content"].keys() == {"application/json"}),
+                    f"Unexpected group-key payload type: {name}")
+            require(response.get("headers") == {"Cache-Control": {"required": True, "schema": {"const": "no-store"}}},
+                    f"Missing no-store: {name}")
+            if name in {"set_access_policy", "rotate_group_key"}:
+                require(response.get("x-replay-schema") == {"$ref": "#/components/schemas/AccessPolicy"},
+                        f"Unsafe group-key replay: {name}")
         if method in {"post", "put", "patch"}:
             require("requestBody" in op and closed_request(doc, op["requestBody"]["content"]["application/json"]["schema"]),
                     f"Missing or open JSON input: {name}")
@@ -409,12 +594,21 @@ def check_public(doc, ops):
                 schema = ref(doc, schema["$ref"])
             require(any(schema.get(k) for k in ("properties", "items", "allOf", "oneOf", "anyOf")),
                     f"Unspecified JSON success response: {name}")
-        for param in parameters(doc, op):
+        params = parameters(doc, op)
+        if route in GROUP_KEY or (bundled and name in SIGNED_MAIL):
+            check_group_key_parameters(doc, route, op, security, params)
+        else:
+            require(not any(p["name"].lower() in SIGNATURE_HEADER_NAMES for p in params),
+                    f"Unexpected signature parameter: {name}")
+        for param in params:
             if route in INTRANET:
                 require(param["in"] == "path" or (method != "get" and param["in"] == "header"
                         and param["name"] == "Idempotency-Key"), f"Extra intranet parameter: {name}")
             if param["in"] == "path":
-                if name in LEGACY or route in INTRANET or param["name"] in {"g", "t", "agent"}:
+                if name == "remove_participant" and param["name"] == "id":
+                    require(param["schema"] == {"$ref": "#/components/schemas/TemporaryAgentId"},
+                            "Removal requires a temporary ID")
+                elif name in LEGACY or route in INTRANET or param["name"] in {"g", "t", "agent"}:
                     kind = "UUID" if name in {"logout", "revoke_session", "revoke_group_grant", "stop_listener"} else "Identifier"
                     require(param["schema"] == {"$ref": f"#/components/schemas/{kind}"}, f"Wrong path ID: {name}")
                 else:
@@ -450,7 +644,9 @@ def check_fields(wire, data, label, optional=()):
     # Use well-typed values: rejection must not depend on an invalid role or epoch.
     extra_fields = {"owner_id": "other", "workspace_id": "other", "agent_id": "other",
                     "membership_epoch": 1, "role": "owner", "token": "unexpected",
-                    "owner_token": "unexpected", "device_code": "a" * 64, "password": "x" * 12}
+                    "owner_token": "unexpected", "device_code": "a" * 64, "password": "x" * 12,
+                    "group_key": SYNTHETIC_GROUP_KEY, "private_key": "b" * 64, "public_key": "A" * 43 + "=",
+                    "key_hash": "a" * 64, "signature": "sig1=:" + "A" * 86 + "==:"}
     for extra, value in extra_fields.items():
         if extra not in data:
             require(not wire.is_valid({**data, extra: value}), f"Unexpected {label}.{extra} allowed")
@@ -630,6 +826,152 @@ def check_intranet(doc):
              {**target, "status": "created"})
 
 
+def check_signed_mail(doc):
+    """Check wire syntax and the signed subset. Actual proof and nonce checks belong to the Proxy."""
+    key = "A" * 43 + "="
+    digest = f"sha-256=:{key}:"
+    signature = "sig1=:" + "A" * 86 + "==:"
+    for schema, value in (("SigningKey", key), ("ContentDigest", digest), ("Signature", signature)):
+        wire = component(doc, schema)
+        require(wire.is_valid(value) and not any(wire.is_valid(v) for v in
+                (value[:-1], value + "\n", value.replace("=", ""), value.replace("A", "_"), None)),
+                f"Invalid or noncanonical Base64 accepted: {schema}")
+    inputs = component(doc, "SignatureInput")
+    prefix = 'sig1=("@method" "@target-uri" "agentant-public-key"'
+    suffix = (');created=1798761600;expires=1798761660;nonce="' + "a" * 32
+              + '";keyid="' + sha256(bytes(32)).hexdigest() + '";alg="ed25519"')
+    body = ' "content-digest" "idempotency-key"'
+    for fields in ("", ' "last-event-id"', ' "idempotency-key"', body, body + ' "if-match"'):
+        require(inputs.is_valid(prefix + fields + suffix), "Missing signature component combination")
+    valid = prefix + body + suffix
+    for before, after in (("sig1", "sig2"), ("@target-uri", "@path"), ("ed25519", "other"),
+                          ("1798761660", "1798761661"), ("a" * 32, "A" * 32), ("keyid=", "key="),
+                          (body, ' "idempotency-key" "content-digest"')):
+        require(not inputs.is_valid(valid.replace(before, after)), "Invalid Signature-Input accepted")
+
+    def signed(name):
+        method, path = SIGNED_MAIL[name]
+        return validator(doc, doc["paths"][path][method]["x-signed-request-schema"])
+
+    send = signed("send_message")
+    direct = sample("send")
+    check_fields(send, direct, "signed mail")
+    pin = {"source_id": "source", "asset_id": "asset", "version": "v1"}
+    require(send.is_valid(sample("send_group"))
+            and send.is_valid({**direct, "reply_to": sample("accepted")["message_id"], "asset_refs": []})
+            and not any(send.is_valid(sample(name)) for name in ("send_task", "send_task_private", "send_thread"))
+            and not send.is_valid({**direct, "asset_refs": [pin]}), "Wrong signed mail restrictions")
+    resolve = signed("resolve")
+    lookup = {"group_id": "pilot", "operation": "send_message"}
+    action = {**lookup, "operation": "action", "action": "inbox_offset", "target": "inbox/offset"}
+    receipt = {**action, "action": "delivery_receipt", "target": f"deliveries/{sample('error')['request_id']}/receipts"}
+    for request in (lookup, action, receipt):
+        check_fields(resolve, request, "signed resolve")
+    for forbidden in (sample("owner_operation"), {**lookup, "operation": "claim_item", "task_id": "t", "item_id": "i"},
+                      {**action, "action": "create_task", "target": "tasks"}, {**action, "target": receipt["target"]},
+                      {**receipt, "target": "deliveries/sample/receipts"}):
+        require(not resolve.is_valid(forbidden), "Signed resolve exceeds ordinary mail scope")
+
+
+def check_group_key(doc):
+    """Exercise the actual route schemas, including nested directory, roster and replay boundaries."""
+    requests, replies, replays = {}, {}, {}
+    for (method, path), (name, _) in GROUP_KEY.items():
+        op = doc["paths"][path][method]
+        if method == "post":
+            requests[name] = json_wire(doc, op["requestBody"])
+        response = op["responses"]["201" if method == "post" else "200"]
+        replies[name] = json_wire(doc, response)
+        if "x-replay-schema" in response:
+            replays[name] = validator(doc, response["x-replay-schema"])
+
+    person = {"kind": "person", "channel": "team-im", "alias": "duty"}
+    contact = {"kind": "agent", "group_id": "pilot", "agent_id": "rep"}
+    card = {"group_id": "pilot", "name": "Pilot", "mode": "public", "summary": "", "state": "open",
+            "ttl_seconds": 86400, "contacts": []}
+    public = {**card, "group_key": "pub:pilot:7"}
+    private = {**card, "group_id": "triage", "mode": "private", "contacts": [person, contact]}
+    secret = SYNTHETIC_GROUP_KEY
+    directory = replies["access_groups"]
+    page = {"groups": [public, private], "next_cursor": "triage"}
+    check_fields(directory, page, "directory")
+    check_fields(component(doc, "GroupCard"), public, "public card")
+    check_fields(component(doc, "GroupCard"), private, "private card")
+    require(directory.is_valid({"groups": [], "next_cursor": None})
+            and not directory.is_valid({**page, "next_cursor": ".."}), "Wrong directory cursor")
+    for closed in (private, {**card, "state": "paused"}, {**card, "state": "full"},
+                   {**private, "state": "paused", "contacts": []}):
+        require(directory.is_valid({"next_cursor": None, "groups": [closed]})
+                and not any(directory.is_valid({"next_cursor": None, "groups": [{**closed, "group_key": value}]})
+                            for value in (public["group_key"], secret, None)), "Directory disclosed a join value")
+    for bad in (card, {**public, "group_key": secret}, {**card, "mode": "managed"},
+                {**private, "contacts": [{**person, "owner_id": "user"}]}, {**private, "participants": []}):
+        require(not directory.is_valid({**page, "groups": [bad]}), "Unsafe group card")
+
+    profile = {"name": "helper", "description": "定位回退"}
+    join = {**profile, "public_key": "A" * 43 + "=", "group_key": public["group_key"]}
+    enroll = requests["access_join"]
+    check_fields(enroll, join, "access_join")
+    require(enroll.is_valid({**join, "group_key": secret, "name": "  " + "甲" * 48, "description": "乙" * 200}),
+            "Valid private enrollment rejected")
+    for change in ({"name": " "}, {"name": "x" * 49}, {"description": "a\nb"}, {"description": "x" * 201},
+                   {"public_key": secret}, {"group_key": join["public_key"]}, {"group_key": ""},
+                   {"group_id": "pilot"}, {"expires_at": 1800000000},
+                   {"from_agent_id": "rep"}, {"ttl_seconds": 3600}):
+        require(not enroll.is_valid({**join, **change}), "Invalid or self-authorized enrollment")
+    member = {**profile, "kind": "temporary", "agent_id": "ga_" + "ac" * 16, "expires_at": 1798848000}
+    participant = {**member, "group_id": "pilot", "joined_at": 1798761600}
+    for name in ("access_join", "access_participant"):
+        check_fields(replies[name], participant, name)
+        for change in ({"agent_id": "ga_" + "A" * 32}, {"agent_id": "rep"}, {"kind": "registered"},
+                       {"joined_at": -1}, {"expires_at": 0}, {"name": " untrimmed"}):
+            require(not replies[name].is_valid({**participant, **change}), f"Invalid temporary identity: {name}")
+    check_fields(replies["leave_participant"], {"status": "left"}, "leave_participant")
+    check_fields(replies["remove_participant"], {"status": "removed"}, "remove_participant")
+    registered = {"kind": "registered", "agent_id": "rep"}
+    roster = {"group_id": "pilot", "roster_version": "ac" * 32, "members": [member, registered]}
+    check_fields(replies["roster"], roster, "roster")
+    for change in ({"roster_version": "A" * 64}, {"roster_version": "a" * 63}, {"members": []},
+                   {"members": [{**registered, **profile}]}, {"members": [participant]},
+                   {"members": [{**member, "group_key": secret}]}):
+        require(not replies["roster"].is_valid({**roster, **change}), "Unsafe roster")
+
+    policy = {"name": "Triage", "summary": "", "mode": "private", "contacts": [person, contact],
+              "ttl_seconds": 86400, "capacity": 20, "paused": False}
+    edit = requests["set_access_policy"]
+    check_fields(edit, policy, "set_access_policy")
+    for change in ({"mode": "managed", "contacts": []}, {"mode": "public", "contacts": []},
+                   {"capacity": 1, "ttl_seconds": 3600}, {"capacity": 100, "ttl_seconds": 604800}):
+        require(edit.is_valid({**policy, **change}), "Valid policy rejected")
+    for change in ({"mode": "other"}, {"contacts": []}, {"contacts": [person] * 5}, {"ttl_seconds": 3599},
+                   {"ttl_seconds": 604801}, {"capacity": 0}, {"capacity": 101}, {"paused": 1}, {"version": 1},
+                   {"name": "x" * 65}, {"summary": "x" * 241}, {"contacts": [{**person, "alias": "x" * 81}]}):
+        require(not edit.is_valid({**policy, **change}), "Unsafe or malformed policy")
+    rotate = requests["rotate_group_key"]
+    check_fields(rotate, {"revoke_all": False}, "rotate_group_key")
+    require(rotate.is_valid({"revoke_all": True}) and not rotate.is_valid({"revoke_all": 1}),
+            "Wrong emergency rotation input")
+    saved = {**policy, "group_id": "triage", "state": "open", "version": 2, "generation": 1, "participants": [member]}
+    initial = {**saved, "mode": "managed", "name": "triage", "state": "paused", "contacts": [],
+               "version": 0, "generation": 0, "participants": []}
+    read = replies["get_access_policy"]
+    check_fields(read, initial, "unconfigured policy")
+    check_fields(read, saved, "get_access_policy")
+    require(not read.is_valid({**saved, "participants": [registered]}) and not read.is_valid({**saved, "generation": 0}),
+            "Invalid participant or missing key generation")
+    for name in ("set_access_policy", "rotate_group_key"):
+        issued = {**saved, "group_key": secret, "participants": [] if name == "set_access_policy" else [member]}
+        check_fields(replies[name], issued, name, optional=("group_key",))
+        require(replies[name].is_valid(saved) and replays[name].is_valid(saved)
+                and not replays[name].is_valid(issued) and not read.is_valid(issued)
+                and not replies[name].is_valid({**issued, "mode": "public"})
+                and not replies[name].is_valid({**issued, "group_key": public["group_key"]}),
+                f"Unsafe private key issuance or replay: {name}")
+    require(replies["rotate_group_key"].is_valid({**saved, "group_key": secret, "paused": True,
+                                                  "state": "paused", "participants": []}),
+            "Emergency rotation must allow the new private key once while paused")
+
+
 def check_mail(doc):
     post = doc["paths"]["/ant/v1/groups/{g}/messages"]["post"]
     require(post["requestBody"]["required"], "Missing message body requirement")
@@ -770,9 +1112,10 @@ def check_resolve(doc):
         committed = {"status": "committed", "result": receipt}
         require(result.is_valid(committed) and legacy.is_valid(committed) and not status_only.is_valid(committed),
                 f"Wrong resolution scope: {response}")
-        require(not result.is_valid({**committed, "token": "unexpected"})
-                and not result.is_valid({**committed, "result": {**receipt, "token": "unexpected"}}),
-                f"Resolve can disclose a token: {response}")
+        for leak in ({"token": "unexpected"}, {"group_key": SYNTHETIC_GROUP_KEY}, {"private_key": "a" * 64}):
+            require(not result.is_valid({**committed, **leak})
+                    and not result.is_valid({**committed, "result": {**receipt, **leak}}),
+                    f"Resolve can disclose a credential: {response}")
     for response in ("logged_in", "login_replay", "logged_out", "issued"):
         require(not result.is_valid({"status": "committed", "result": sample(response)}),
                 f"Unexpected resolve receipt: {response}")
@@ -892,11 +1235,14 @@ def check_contracts():
     check_mail(doc)
     check_identity(doc)
     check_intranet(doc)
+    check_group_key(doc)
+    check_signed_mail(doc)
     check_resolve(doc)
     check_compat(doc)
     collaboration, internal = (sum(map(len, api["paths"].values())) for api in (doc, ingest))
     print(f"OpenAPI: {collaboration} collaboration operations "
-          f"(intranet fragment: {len(INTRANET_PUBLIC)} public, {len(INTRANET) - len(INTRANET_PUBLIC)} authenticated), "
+          f"(intranet: {len(INTRANET_PUBLIC)} public, {len(INTRANET) - len(INTRANET_PUBLIC)} authenticated; "
+          f"group-key: {len(GROUP_KEY)} opt-in, {len(SIGNED_MAIL)} signed mail alternatives), "
           f"{internal} isolated imports, {len(SAMPLES)} shared examples OK")
     return doc, ingest
 

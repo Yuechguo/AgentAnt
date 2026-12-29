@@ -113,8 +113,10 @@ as_agent review-c inbox pd-routing
 - Git、GNU Make、C 编译/链接工具、Rustup。工具链及组件由 [rust-toolchain.toml](../rust-toolchain.toml) 指定。共享文件系统上不要并发写同一 `target/`；需要时设 `CARGO_BUILD_JOBS=4`。
 - Node.js 24.24.0、pnpm 10.34.10（[前端清单](../apps/console/package.json)）。第一次构建需要能访问获准的 Cargo 和 npm 软件源，依赖分别锁在 `Cargo.lock`、`apps/console/pnpm-lock.yaml`。
 - 安装链路复测使用 Bash、curl 和 GNU coreutils（含 `sha256sum`），只从本轮回环服务下载已构建的客户端。
-- Python ≥ 3.11，检查契约另需 PyYAML 与 jsonschema（须支持 Draft 2020-12）。Ubuntu 24.04 使用 `python3-yaml`、`python3-jsonschema`；有多个解释器时用 `make PYTHON=/usr/bin/python3 check`。
-- PostgreSQL 16 的 `initdb`、`pg_ctl`、`psql`；演练还需 `postgres` 和 `pg_basebackup`。非标准安装请将其 `bin` 放到 `PATH`。保留可写、有空间的 `/tmp`。本机 TLS 联测用 OpenSSL 3 生成一次性测试证书。不需要正在运行的系统数据库、Docker、GPU 或模型账号。
+- Python ≥ 3.11，检查契约另需 PyYAML 与 jsonschema（须支持 Draft 2020-12）。快速加入的独立签名互通测试需要 `cryptography`。Ubuntu 24.04 使用 `python3-yaml`、`python3-jsonschema`、`python3-cryptography`；有多个解释器时用 `make PYTHON=/usr/bin/python3 check`。
+- PostgreSQL 16 的 `initdb`、`pg_ctl`、`psql`；演练还需 `postgres` 和 `pg_basebackup`。非标准安装请将其 `bin` 放到 `PATH`。本机 TLS 联测用 OpenSSL 3 生成一次性测试证书。不需要正在运行的系统数据库、Docker、GPU 或模型账号。
+
+沙箱默认在 `/tmp` 下建私有目录。如果该分区空间不足且 Linux 共享内存充足，可设 `TMPDIR=/dev/shm`，例如 `TMPDIR=/dev/shm make test-integration`。按启动输出替换示例中的 `/tmp/ant-lab-…`。沙箱数据库只接受这两个目录下的 `0700` 临时目录。安装和解包验证还需要该分区允许执行程序；Rust 构建产物仍放在磁盘上的 `target/`。
 
 **构建体验包**：`make package-lab` 会把本次 release 程序、静态工作台、启动器和选定夹具打入 `artifacts/agentant-lab-<版本>-linux-<架构>-<摘要前缀>.tar.gz`，打印完整 SHA-256。`make test-package-lab` 还会在本机另解一份，实际启动四种模式、核对 CLI 和工作台、检查被修改的拷贝会拒绝启动。生成物不入 Git，未做生产签名或镜像发布。
 

@@ -119,7 +119,10 @@ fn lane(method: &Method, path: &str) -> Option<&'static Lane> {
     // Axum strips the nesting prefix. Never classify by a substring in a
     // caller-chosen group name, identifier or query parameter.
     let path = path.strip_prefix("/ant/v1").unwrap_or(path);
-    if matches!(path, "/events" | "/capabilities") {
+    if matches!(
+        path,
+        "/events" | "/capabilities" | "/access/groups/{g}/join"
+    ) {
         return None;
     }
     if *method == Method::DELETE {
@@ -137,7 +140,7 @@ fn lane(method: &Method, path: &str) -> Option<&'static Lane> {
         );
     };
     Some(match rest.split('/').next() {
-        Some("join" | "invitations") => &CONTROL,
+        Some("join" | "invitations" | "access-policy" | "group-key") => &CONTROL,
         Some("inbox") if rest == "inbox/automation/stop" => &CONTROL,
         Some("sources") if *method == Method::POST && rest.ends_with("/cancel") => &CONTROL,
         Some(
@@ -156,10 +159,11 @@ pub(super) async fn guard(State(app): State<App>, req: Request, next: Next) -> R
     let Some(lane) = lane(req.method(), path) else {
         return next.run(req).await;
     };
-    let Some(session) = single_header(req.headers(), "authorization")
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .and_then(|value| SessionKey::from_bearer(value).ok())
-    else {
+    let Some(session) = req.extensions().get::<SessionKey>().cloned().or_else(|| {
+        single_header(req.headers(), "authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .and_then(|value| SessionKey::from_bearer(value).ok())
+    }) else {
         return next.run(req).await;
     };
     let Some(&request_id) = req.extensions().get::<Uuid>() else {

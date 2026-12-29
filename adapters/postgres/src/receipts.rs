@@ -119,7 +119,7 @@ pub async fn message_receipts(mut f: Flow, id: Uuid) -> Result<Value> {
                  'closed_at',floor(extract(epoch FROM r.closed_at))::bigint)
            FROM visible d
            JOIN deliveries r USING (delivery_id)
-           JOIN current_bindings b ON (b.workspace_id,b.group_id,b.agent_id,b.membership_epoch)
+           JOIN current_communication_bindings b ON (b.workspace_id,b.group_id,b.agent_id,b.membership_epoch)
                                    = (d.workspace_id,d.group_id,d.agent_id,d.membership_epoch)
           ORDER BY d.agent_id LIMIT $6",
     )

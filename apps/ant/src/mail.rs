@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use ant_client::{
-    AssetRef, Change, Client, ContextRef, Delivery, Error, MessageType, Resource, SendMessage,
-    Target, valid_id,
+    AssetRef, Change, Client, ContextRef, Delivery, Error, Member, MessageType, Resource,
+    SendMessage, Target, temporary_id, valid_id, valid_roster_version,
 };
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -27,6 +27,9 @@ pub enum Mail {
         kind: MessageType,
         #[arg(long, value_enum, default_value_t = TargetKind::Agent)]
         target_kind: TargetKind,
+        /// Confirm temporary recipients of a new --target-kind group send using roster's version.
+        #[arg(long, value_name = "ROSTER_VERSION", value_parser = roster_version)]
+        include_temporary: Option<String>,
         #[arg(long, required_unless_present = "body")]
         input: Option<PathBuf>,
         // N-1 synthetic examples only. New operations never take text on argv.
@@ -81,6 +84,11 @@ pub enum Mail {
     },
     /// Read the visible receipt states of a message.
     Receipts { message: Uuid },
+    /// List the selected Agent's conversations.
+    Threads {
+        #[arg(long)]
+        after: Option<Uuid>,
+    },
     /// Read the authorized messages in a thread.
     Thread {
         thread: Uuid,
@@ -146,6 +154,12 @@ fn message_type(value: &str) -> Result<MessageType, serde_json::Error> {
     serde_json::from_value(json!(value))
 }
 
+fn roster_version(value: &str) -> Result<String, &'static str> {
+    valid_roster_version(value)
+        .then(|| value.to_owned())
+        .ok_or("expected roster_version")
+}
+
 pub fn context_ref(value: &str) -> Result<ContextRef, &'static str> {
     let (id, version) = value.split_once('@').ok_or("expected ID@VERSION")?;
     if !valid_id(id) {
@@ -175,12 +189,12 @@ fn asset_ref(value: &str) -> Result<AssetRef, &'static str> {
 impl Envelope {
     async fn send(
         self,
-        client: &Client,
-        group: &str,
+        (client, group): (&Client, &str),
         target: Target,
         kind: MessageType,
         reply_to: Option<Uuid>,
         body: String,
+        roster: Option<&str>,
     ) -> CliResult<u8> {
         let message = SendMessage {
             target,
@@ -192,9 +206,17 @@ impl Envelope {
             asset_refs: self.assets,
             context_refs: self.contexts,
         };
-        Ok(emit(
-            &client.send_message(group, &self.key, &message).await?,
-        ))
+        match client
+            .send_message_with_roster(group, &self.key, &message, roster)
+            .await
+        {
+            Err(Error::Http { status: 412, .. })
+                if matches!(message.target, Target::Group { .. }) =>
+            {
+                Err(CliError::RosterChanged)
+            }
+            result => Ok(emit(&result?)),
+        }
     }
 }
 
@@ -203,7 +225,28 @@ impl Direct {
         if !valid_id(&self.recipient) {
             return Err(Error::InvalidInput("invalid recipient").into());
         }
-        let members = scope.client.members(&scope.group).await?.members;
+        // The ga_ prefix alone is not proof of a temporary identity on older sites.
+        let mut members = if scope.client.temporary().is_some() {
+            Vec::new()
+        } else {
+            scope.client.members(&scope.group).await?.members
+        };
+        let via_roster = scope.client.temporary().is_some()
+            || (temporary_id(&self.recipient)
+                && scope.client.supports_onboarding()
+                && !members.iter().any(|m| m.agent_id == self.recipient));
+        if via_roster {
+            members = scope
+                .client
+                .roster(&scope.group)
+                .await?
+                .members
+                .iter()
+                .map(|m| Member {
+                    agent_id: m.agent_id().to_owned(),
+                })
+                .collect();
+        }
         if members
             .iter()
             .filter(|m| m.agent_id == self.recipient)
@@ -212,17 +255,18 @@ impl Direct {
         {
             return Err(CliError::Discovery(
                 json!({"code":"selection_required", "options":members,
-                "safe_message":"select an exact current recipient", "next":"members GROUP"}),
+                "safe_message":"select an exact current recipient",
+                "next":if via_roster { "roster" } else { "members GROUP" }}),
             ));
         }
         self.envelope
             .send(
-                &scope.client,
-                &scope.group,
+                (&scope.client, &scope.group),
                 Target::Agent { id: self.recipient },
                 kind,
                 None,
                 input(&self.input)?,
+                None,
             )
             .await
     }
@@ -275,12 +319,23 @@ impl Mail {
                 id,
                 kind,
                 target_kind,
+                include_temporary,
                 input: file,
                 body,
                 reply_to,
                 envelope,
             } => {
-                let client = ctx.session(Some(&group))?;
+                if include_temporary.is_some()
+                    && (!matches!(target_kind, TargetKind::Group)
+                        || reply_to.is_some()
+                        || envelope.thread_id.is_some())
+                {
+                    return Err(Error::InvalidInput(
+                        "--include-temporary is only for new group sends",
+                    )
+                    .into());
+                }
+                let client = ctx.mail_client(Some(&group)).await?;
                 let text = match (file, body) {
                     (Some(path), None) => input(&path)?,
                     (None, Some(plain))
@@ -296,12 +351,19 @@ impl Mail {
                     TargetKind::Task => Target::Task { id },
                 };
                 envelope
-                    .send(&client, &group, target, kind, reply_to, text)
+                    .send(
+                        (&client, &group),
+                        target,
+                        kind,
+                        reply_to,
+                        text,
+                        include_temporary.as_deref(),
+                    )
                     .await
             }
             Self::Ask(direct) => {
                 direct
-                    .send(&ctx.bound(None).await?, MessageType::Question)
+                    .send(&ctx.mail_bound(None).await?, MessageType::Question)
                     .await
             }
             Self::Reply {
@@ -311,7 +373,7 @@ impl Mail {
                 input: file,
                 mut envelope,
             } => {
-                let scope = ctx.bound(group.as_deref()).await?;
+                let scope = ctx.mail_bound(group.as_deref()).await?;
                 let id = match to {
                     Some(id) => id,
                     None => {
@@ -327,12 +389,12 @@ impl Mail {
                 };
                 envelope
                     .send(
-                        &scope.client,
-                        &scope.group,
+                        (&scope.client, &scope.group),
                         Target::Agent { id },
                         MessageType::Answer,
                         Some(to_message),
                         input(&file)?,
+                        None,
                     )
                     .await
             }
@@ -342,14 +404,14 @@ impl Mail {
                 delivery,
                 state,
                 key,
-            } => receipt(&ctx.bound(None).await?, delivery, state, &key).await,
+            } => receipt(&ctx.mail_bound(None).await?, delivery, state, &key).await,
             Self::Done {
                 group,
                 delivery,
                 message,
                 key,
             } => {
-                let scope = ctx.bound(group.as_deref()).await?;
+                let scope = ctx.mail_bound(group.as_deref()).await?;
                 let id = match (delivery, message) {
                     (Some(d), None) => d,
                     (None, Some(m)) => pending_message(&scope, m).await?.delivery_id,
@@ -358,13 +420,19 @@ impl Mail {
                 receipt(&scope, id, State::Done, &key).await
             }
             Self::Receipts { message } => {
-                ctx.bound(None)
+                ctx.mail_bound(None)
                     .await?
                     .read(Resource::Receipts(&message.to_string()))
                     .await
             }
+            Self::Threads { after } => {
+                ctx.mail_bound(None)
+                    .await?
+                    .read(Resource::Threads(after.map(|id| id.to_string()).as_deref()))
+                    .await
+            }
             Self::Thread { thread, after } => {
-                ctx.bound(None)
+                ctx.mail_bound(None)
                     .await?
                     .read(Resource::Thread(
                         &thread.to_string(),
@@ -372,7 +440,12 @@ impl Mail {
                     ))
                     .await
             }
-            Self::Offset(body) => ctx.bound(None).await?.write(Change::Offset, body).await,
+            Self::Offset(body) => {
+                ctx.mail_bound(None)
+                    .await?
+                    .write(Change::Offset, body)
+                    .await
+            }
         }
     }
 }
@@ -380,9 +453,9 @@ impl Mail {
 impl Page {
     async fn read(self, ctx: &Context, pending: bool) -> CliResult<u8> {
         let (client, group) = if let Some(g) = self.group {
-            (ctx.session(Some(&g))?, g)
+            (ctx.mail_client(Some(&g)).await?, g)
         } else {
-            let scope = ctx.bound(None).await?;
+            let scope = ctx.mail_bound(None).await?;
             (scope.client, scope.group)
         };
         Ok(emit(

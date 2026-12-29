@@ -4,14 +4,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use ant_client::{Client, Error, Login, LoginReceipt, OwnerReceipt, SessionInfo, valid_id};
+use ant_client::{
+    Client, Error, Login, LoginReceipt, OwnerReceipt, SessionInfo, temporary_id, valid_id,
+};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
     CliError, CliResult, emit,
-    store::{Profile, Saved, Store, input, proof},
+    store::{Profile, Saved, Store, TemporaryStore, input, proof},
 };
 
 #[derive(Args, Default, PartialEq)]
@@ -42,6 +44,17 @@ pub struct Selection {
     /// Explicitly confirm this Owner operation with the issuing login ID (never a token).
     #[arg(long, global = true, value_name = "LOGIN_ID")]
     confirm_owner: Option<Uuid>,
+}
+
+impl Selection {
+    fn registered(&self) -> bool {
+        self.workspace.is_some()
+            || self.owner.is_some()
+            || self.device.is_some()
+            || self.login.is_some()
+            || self.session.is_some()
+            || self.confirm_owner.is_some()
+    }
 }
 
 #[derive(Subcommand)]
@@ -321,6 +334,91 @@ impl Context {
         Ok(self.owner()?.0)
     }
 
+    pub fn anonymous(&self) -> CliResult<&Client> {
+        if self.legacy
+            || self.select.registered()
+            || self.select.acting_agent.is_some()
+            || self.select.scope_group.is_some()
+            || !self.base.supports_onboarding()
+        {
+            return Err(Error::InvalidInput(
+                "use AGENTANT_TRUSTED_ORIGIN or AGENTANT_INTRANET_HTTP_ORIGIN without identity selectors",
+            ).into());
+        }
+        Ok(&self.base)
+    }
+
+    // Only the mail command family opts in. Never implicitly promote a
+    // temporary identity to an Owner, session, listener or automation scope.
+    pub async fn temporary_client(&self, group: Option<&str>) -> CliResult<Option<Client>> {
+        let Some(agent) = self
+            .select
+            .acting_agent
+            .as_deref()
+            .filter(|s| temporary_id(s))
+        else {
+            return Ok(None);
+        };
+        if !self.base.supports_onboarding() {
+            return Ok(None);
+        }
+        let Some(identity) = TemporaryStore::open(&self.base, false)?.select(agent)? else {
+            return Ok(None); // an older registered Agent may have a similarly shaped ID
+        };
+        if self.select.registered() {
+            return Err(Error::InvalidInput(
+                "temporary Agents cannot use login or session selectors",
+            )
+            .into());
+        }
+        let actual = &identity.participant.group_id;
+        if !matches(&self.select.scope_group, actual) || group.is_some_and(|g| g != actual) {
+            return Err(Error::Authentication.into());
+        }
+        Ok(Some(self.base.group_access().await?.connect(identity)?))
+    }
+
+    // Preserve every existing Owner/session selection. If none was available,
+    // show local addresses without choosing one or echoing profile text.
+    fn mail_selection<T>(&self, result: CliResult<T>, group: Option<&str>) -> CliResult<T> {
+        if matches!(result, Err(CliError::Client(Error::Authentication)))
+            && self.base.supports_onboarding()
+            && self.select.acting_agent.is_none()
+            && !self.select.registered()
+        {
+            let group = group.or(self.select.scope_group.as_deref());
+            let options = TemporaryStore::open(&self.base, false)?.options(group)?;
+            if !options.is_empty() {
+                return Err(CliError::Discovery(json!({
+                    "code":"selection_required","options":options,
+                    "safe_message":"select a local temporary identity with --agent ID"
+                })));
+            }
+        }
+        result
+    }
+
+    pub async fn mail_client(&self, group: Option<&str>) -> CliResult<Client> {
+        match self.temporary_client(group).await? {
+            Some(client) => Ok(client),
+            None => self.mail_selection(self.session(group), group),
+        }
+    }
+
+    pub async fn mail_bound(&self, group: Option<&str>) -> CliResult<Bound> {
+        let Some(client) = self.temporary_client(group).await? else {
+            return self.mail_selection(self.bound(group).await, group);
+        };
+        let me = client.temporary().ok_or(Error::Authentication)?;
+        Ok(Bound {
+            group: me.group_id.clone(),
+            agent: me.agent_id.clone(),
+            client,
+            proof: None,
+            session: None,
+        })
+    }
+
     fn selected(&self, group: Option<&str>) -> CliResult<Selected> {
         if group.is_some_and(|g| !valid_id(g) || !matches(&self.select.scope_group, g)) {
             return Err(Error::InvalidInput("invalid or conflicting group").into());
@@ -412,8 +510,11 @@ impl Context {
     }
 
     pub async fn whoami(&self) -> CliResult<Value> {
+        if let Some(client) = self.temporary_client(None).await? {
+            return Ok(json!(client.participant().await?));
+        }
         if self.owner_scope() {
-            let (_, profile) = self.profile()?;
+            let (_, profile) = self.mail_selection(self.profile(), None)?;
             let now = now()?;
             if !profile.sessions.iter().any(|s| s.metadata.expires_at > now) {
                 self.base.with_token(&profile.login.token)?.agents().await?;
@@ -424,7 +525,7 @@ impl Context {
                 return Ok(info);
             }
         }
-        let scope = self.bound(None).await?;
+        let scope = self.mail_selection(self.bound(None).await, None)?;
         let mut info = json!(scope.verify().await?);
         info["server"] = json!(self.base.origin());
         info["api_version"] = json!("1");

@@ -2,6 +2,7 @@ mod bell;
 mod discovery;
 mod extensions;
 mod fde;
+mod group_key;
 mod identity;
 mod install;
 mod local_memory;
@@ -34,6 +35,8 @@ enum CliError {
     Selection(Vec<Value>),
     Discovery(Value),
     Install(&'static str, io::ErrorKind),
+    PendingJoin,
+    RosterChanged,
     Store,
 }
 
@@ -48,7 +51,7 @@ impl From<Error> for CliError {
     name = "agentant",
     version,
     about = "Non-interactive AgentAnt collaboration client",
-    after_help = "Use onboard for browser approval, or login and init. Use status and resume for work. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
+    after_help = "Use discover and join for temporary mail, onboard for browser approval, or login and init. Use status and resume for work. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
 )]
 struct Cli {
     /// Emit JSON (always enabled).
@@ -71,7 +74,7 @@ enum Entry {
     #[command(subcommand)]
     LocalMemory(local_memory::Offline),
     #[command(flatten)]
-    Service(Command),
+    Service(Box<Command>),
 }
 
 #[derive(Subcommand)]
@@ -80,6 +83,8 @@ enum Command {
     Capabilities,
     #[command(flatten)]
     Identity(Identity),
+    #[command(flatten)]
+    GroupKey(group_key::Access),
     #[command(flatten)]
     Discovery(discovery::Discovery),
     #[command(flatten)]
@@ -201,7 +206,7 @@ fn resolution<T: Serialize>(result: Resolution<T>) -> u8 {
 
 async fn run(cli: Cli) -> CliResult<u8> {
     let command = match cli.command {
-        Entry::Service(command) => command,
+        Entry::Service(command) => *command,
         _ if cli.selection != Selection::default() => {
             return Err(Error::InvalidInput("offline commands take no session or server").into());
         }
@@ -212,6 +217,7 @@ async fn run(cli: Cli) -> CliResult<u8> {
     Ok(match command {
         Command::Capabilities => emit(&ctx.base.capabilities().await?),
         Command::Identity(command) => return ctx.run(command).await,
+        Command::GroupKey(command) => return command.run(&ctx).await,
         Command::Discovery(command) => return command.run(&ctx).await,
         Command::Mail(command) => return command.run(&ctx).await,
         Command::Workflow(command) => return command.run(&ctx.bound(None).await?).await,
@@ -247,7 +253,12 @@ async fn run(cli: Cli) -> CliResult<u8> {
             }
             Original::SendMessage { group, key } => {
                 let op = Operation::SendMessage { group_id: &group };
-                resolution(ctx.session(Some(&group))?.resolve(op, &key).await?)
+                resolution(
+                    ctx.mail_client(Some(&group))
+                        .await?
+                        .resolve(op, &key)
+                        .await?,
+                )
             }
             Original::ClaimItem { target, key } => {
                 let op = Operation::ClaimItem {
@@ -258,7 +269,7 @@ async fn run(cli: Cli) -> CliResult<u8> {
                 resolution(ctx.session(Some(&target.group))?.resolve(op, &key).await?)
             }
             Original::Action { name, target, key } => {
-                let scope = ctx.bound(None).await?;
+                let scope = ctx.mail_bound(None).await?;
                 let committed = scope
                     .client
                     .resolve_action(&scope.group, &name, &target, &key)
@@ -271,7 +282,7 @@ async fn run(cli: Cli) -> CliResult<u8> {
             last_event_id,
             once,
         } => {
-            let mut events = ctx.session(None)?.watch(last_event_id).await?;
+            let mut events = ctx.mail_client(None).await?.watch(last_event_id).await?;
             loop {
                 let status = emit(&events.next_event().await?);
                 if once || status != 0 {
@@ -284,6 +295,30 @@ async fn run(cli: Cli) -> CliResult<u8> {
 
 fn report(error: CliError) -> u8 {
     let error = match error {
+        CliError::Client(Error::Unsupported("group_key_join")) => {
+            eprintln!(
+                "{}",
+                json!({"code":"unsupported_feature",
+                "safe_message":"this site does not advertise group_key_join; use onboard or login and init"})
+            );
+            return 4;
+        }
+        CliError::PendingJoin => {
+            eprintln!(
+                "{}",
+                json!({"code":"outcome_unknown",
+                "safe_message":"rerun join with the same group, name and description to recover this attempt"})
+            );
+            return 6;
+        }
+        CliError::RosterChanged => {
+            eprintln!(
+                "{}",
+                json!({"code":"precondition_failed",
+                "safe_message":"run roster and review the audience; confirm a new group send with --include-temporary ROSTER_VERSION"})
+            );
+            return 4;
+        }
         CliError::Client(e) => e,
         CliError::Discovery(diagnostic) => {
             eprintln!("{diagnostic}");
@@ -409,6 +444,16 @@ mod tests {
     fn command_tree_has_no_selector_conflicts_or_generic_escape_hatch() {
         Cli::command().debug_assert();
         for command in [
+            "ant discover --limit 50 --after a",
+            "ant join g --name helper --description triage",
+            "ant join g --name helper --description triage --group-key-stdin",
+            "ant join g --name helper --description triage --group-key-file ./secret",
+            "ant --agent ga_1234567890abcdef1234567890abcdef roster",
+            "ant --agent ga_1234567890abcdef1234567890abcdef leave",
+            "ant --session 3364244f-89a7-40ee-a5ed-56d52d9f77b3 roster g",
+            "ant send g g info --target-kind group --include-temporary 1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef --key k --input -",
+            "ant group join g --agent helper --key k",
+            "ant threads --after 3364244f-89a7-40ee-a5ed-56d52d9f77b3",
             "ant --group g --agent a init",
             "ant --json --non-interactive ask b --task t --key x --input - --context c@1",
             "ant send g b info --input - --key x --ref git-methods/a@r1",
@@ -424,6 +469,14 @@ mod tests {
             assert!(Cli::try_parse_from(command.split_whitespace()).is_ok());
         }
         for command in [
+            "ant discover --limit 51",
+            "ant join g --name helper",
+            "ant join g --description triage",
+            "ant join g --name helper --description triage --group-key literal",
+            "ant join g --name helper --description triage --group-key-file path --group-key-stdin",
+            "ant join g --name helper --description triage --key old",
+            "ant send g g info --target-kind group --include-temporary bad --key k --input -",
+            "ant send g g info --target-kind group --include-temporary ABCDEF1234567890abcdef1234567890abcdef1234567890abcdef1234567890 --key k --input -",
             "ant ask b --body text --key x",
             "ant search --query text",
             "ant task agree t --key x",

@@ -8,6 +8,7 @@ services:
       AGENTANT_DEPLOYMENT: intranet
   proxy:
     environment:
+      AGENTANT_GROUP_KEY_JOIN: "${AGENTANT_GROUP_KEY_JOIN:-0}"
       AGENTANT_INTRANET_HTTP_ORIGIN: "http://${AGENTANT_HTTP_IP:?Specify the host private IPv4 address}:${AGENTANT_PORT:-8787}"
     ports: !override
       - target: 8080

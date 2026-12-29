@@ -2,6 +2,7 @@
 
 mod connector;
 mod events;
+mod group_key;
 mod identity;
 mod model;
 mod onboard;
@@ -12,6 +13,7 @@ use std::{env, fs, io::Read, net::SocketAddr, path::Path, sync::Arc, time::Durat
 
 pub use connector::ProxyConnector;
 pub use events::{Event, EventType, Events};
+pub use group_key::*;
 pub use identity::*;
 pub use model::*;
 pub use onboard::*;
@@ -23,6 +25,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use url::{Host, Url};
 use uuid::Uuid;
 pub use workflow::{Change, Resource, SkillPackage, SkillPin};
+pub use zeroize::Zeroizing;
 
 pub const DEFAULT_URL: &str = "http://127.0.0.1:8787";
 pub type Result<T> = std::result::Result<T, Error>;
@@ -118,6 +121,7 @@ pub struct Client {
     origin: Url,
     transport: Transport,
     bearer: Option<HeaderValue>,
+    temporary: Option<Arc<TemporaryIdentity>>,
     // Set only on a private, one-request copy by the Owner endpoint allowlist.
     owner_proof: Option<HeaderValue>,
 }
@@ -265,6 +269,7 @@ impl Client {
             origin,
             transport,
             bearer: token.map(bearer).transpose()?,
+            temporary: None,
             owner_proof: None,
         })
     }
@@ -296,6 +301,9 @@ impl Client {
     }
 
     pub fn with_token(&self, token: &str) -> Result<Self> {
+        if self.temporary.is_some() {
+            return Err(Error::Authentication);
+        }
         Ok(Self {
             bearer: Some(bearer(token)?),
             owner_proof: None,
@@ -315,6 +323,13 @@ impl Client {
 
     fn request(&self, method: Method, path: &[&str]) -> Result<RequestBuilder> {
         let url = self.endpoint(path)?;
+        if let Some(identity) = &self.temporary {
+            if self.bearer.is_some() || self.owner_proof.is_some() {
+                return Err(Error::Authentication);
+            }
+            identity.authorize(&method, path)?;
+            return Ok(self.http.request(method, url));
+        }
         let bearer = self.bearer.as_ref().ok_or(Error::Authentication)?;
         let mut request = self.http.request(method, url).header(AUTHORIZATION, bearer);
         if let Some(proof) = &self.owner_proof {
@@ -358,8 +373,22 @@ impl Client {
                 .is_some_and(|t| echoes(value, t))
     }
 
+    // Build exactly once, after all query, body, precondition and SSE headers.
+    fn finalize(&self, request: RequestBuilder) -> Result<reqwest::Request> {
+        let mut request = request.build()?;
+        if let Some(identity) = &self.temporary
+            && !matches!(
+                request.url().path(),
+                "/ant/v1/capabilities" | "/ant/v1/access/config" | "/ant/v1/access/groups"
+            )
+        {
+            identity.sign(&mut request)?;
+        }
+        Ok(request)
+    }
+
     async fn checked(&self, request: RequestBuilder, expected: StatusCode) -> Result<Response> {
-        let response = request.send().await?;
+        let response = self.http.execute(self.finalize(request)?).await?;
         let status = response.status();
         if status == expected {
             return Ok(response);
@@ -368,11 +397,15 @@ impl Client {
             return Err(Error::Protocol);
         }
         // Only pass structured diagnostics through, never an echoed credential.
-        let detail = response
-            .json::<ServerError>()
-            .await
-            .ok()
-            .filter(|e| !self.reflects_credential(e));
+        let detail = if self.temporary.is_some() {
+            None // never retain a reflected proof
+        } else {
+            response
+                .json::<ServerError>()
+                .await
+                .ok()
+                .filter(|e| !self.reflects_credential(e))
+        };
         if status == StatusCode::GONE && detail.as_ref().is_none_or(|e| e.code == "resync_required")
         {
             return Err(Error::ResyncRequired);
@@ -450,6 +483,9 @@ impl Client {
         pending: bool,
         wait: bool,
     ) -> Result<Inbox> {
+        if self.temporary.is_some() && task.is_some() {
+            return Err(Error::InvalidInput("temporary Agents cannot select tasks"));
+        }
         let mut req = self.request(Method::GET, &["groups", group, "inbox"])?;
         if let Some(cursor) = after {
             req = req.query(&[("after", cursor)]);
@@ -496,7 +532,39 @@ impl Client {
         key: &str,
         message: &SendMessage,
     ) -> Result<Receipt> {
+        self.send_message_with_roster(group, key, message, None)
+            .await
+    }
+
+    /// Only the explicitly reviewed version may authorize a newly mixed audience.
+    pub async fn send_message_with_roster(
+        &self,
+        group: &str,
+        key: &str,
+        message: &SendMessage,
+        roster_version: Option<&str>,
+    ) -> Result<Receipt> {
         message.target.validate(group, message.task_id.as_deref())?;
+        if let Some(version) = roster_version
+            && (!matches!(message.target, Target::Group { .. })
+                || message.reply_to.is_some()
+                || message.thread_id.is_some()
+                || !valid_roster_version(version))
+        {
+            return Err(Error::InvalidInput(
+                "--include-temporary requires a new group message and a lowercase 64-hex roster version",
+            ));
+        }
+        if (self.temporary.is_some() || roster_version.is_some())
+            && (message.task_id.is_some()
+                || matches!(message.target, Target::Task { .. })
+                || !message.context_refs.is_empty()
+                || !message.asset_refs.is_empty())
+        {
+            return Err(Error::InvalidInput(
+                "temporary Agents cannot use tasks or pinned references",
+            ));
+        }
         if message.body.trim().is_empty()
             || message.body.len() > 65536
             || message.body.contains('\0')
@@ -540,7 +608,12 @@ impl Client {
             self.capabilities().await?.require("pinned_references")?;
         }
         let receipt = self
-            .commit(Operation::SendMessage { group_id: group }, key, message)
+            .commit(
+                Operation::SendMessage { group_id: group },
+                key,
+                message,
+                roster_version,
+            )
             .await?;
         if let Receipt::Accepted { thread_id, .. } = &receipt
             && message.thread_id.is_some_and(|id| id != *thread_id)
@@ -569,12 +642,36 @@ impl Client {
             },
             key,
             claim,
+            None,
         )
         .await
     }
 
-    async fn commit(&self, op: Operation<'_>, key: &str, body: &impl Serialize) -> Result<Receipt> {
-        let request = self.post(&op.path(), key, body)?;
+    fn command_request(
+        &self,
+        op: Operation<'_>,
+        key: &str,
+        body: &impl Serialize,
+        roster: Option<&str>,
+    ) -> Result<RequestBuilder> {
+        let mut request = self.post(&op.path(), key, body)?;
+        if let Some(version) = roster {
+            request = request.header(reqwest::header::IF_MATCH, format!("\"{version}\""));
+        }
+        Ok(request)
+    }
+
+    async fn commit(
+        &self,
+        op: Operation<'_>,
+        key: &str,
+        body: &impl Serialize,
+        roster: Option<&str>,
+    ) -> Result<Receipt> {
+        let request = self.command_request(op, key, body, roster)?;
+        if roster.is_some() {
+            self.require_group_key().await?;
+        }
         let status = match op {
             Operation::SendMessage { .. } => StatusCode::CREATED,
             Operation::ClaimItem { .. } => StatusCode::OK,
@@ -604,6 +701,11 @@ impl Client {
 
     pub async fn resolve(&self, op: Operation<'_>, key: &str) -> Result<Resolution> {
         validate_segments(&op.path())?;
+        if let Some(me) = self.temporary()
+            && !matches!(op, Operation::SendMessage { group_id } if group_id == me.group_id)
+        {
+            return Err(Error::Authentication);
+        }
         let req = self.post(&["operations", "resolve"], key, &op)?;
         let resolution = self.json(req, StatusCode::OK).await?;
         if let Resolution::Committed { result } = &resolution

@@ -21,6 +21,7 @@ use crate::{
 #[serde(deny_unknown_fields)]
 struct Config {
     mode: String,
+    #[serde(default)] // Non-intranet deployments advertise only their mode.
     origin: String,
 }
 
@@ -171,7 +172,7 @@ impl DevicePoll {
     }
 }
 
-fn now() -> Result<u64> {
+pub(super) fn now() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|time| time.as_secs())
@@ -181,7 +182,15 @@ fn now() -> Result<u64> {
 // Unlike a bearer, the poll credential is in the request body. Do not retain
 // even structured error details that might reflect it. Responses are tiny.
 async fn public<T: DeserializeOwned>(req: RequestBuilder, expected: StatusCode) -> Result<T> {
-    let mut response = req.timeout(Duration::from_secs(15)).send().await?;
+    let response = req.timeout(Duration::from_secs(15)).send().await?;
+    public_response(response, expected, 16 * 1024).await
+}
+
+pub(super) async fn public_response<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    expected: StatusCode,
+    limit: usize,
+) -> Result<T> {
     let status = response.status();
     if status.is_client_error() || status.is_server_error() {
         return Err(Error::Http {
@@ -192,9 +201,9 @@ async fn public<T: DeserializeOwned>(req: RequestBuilder, expected: StatusCode) 
     if status != expected {
         return Err(Error::Protocol);
     }
-    let mut bytes = Vec::new();
+    let mut bytes = crate::Zeroizing::new(Vec::new());
     while let Some(chunk) = response.chunk().await? {
-        if bytes.len() + chunk.len() > 16 * 1024 {
+        if bytes.len() + chunk.len() > limit {
             return Err(Error::Protocol);
         }
         bytes.extend_from_slice(&chunk);
@@ -222,17 +231,29 @@ impl Client {
         Ok(rule)
     }
 
-    pub async fn device_access(&self) -> Result<DeviceAccess<'_>> {
-        if !self.supports_onboarding() || self.bearer.is_some() || self.owner_proof.is_some() {
+    pub(super) async fn check_intranet(&self, other_mode: Error) -> Result<()> {
+        if !self.supports_onboarding()
+            || self.bearer.is_some()
+            || self.owner_proof.is_some()
+            || self.temporary.is_some()
+        {
             return Err(Error::InvalidInput(
-                "onboard requires a pinned, anonymous intranet client",
+                "use a pinned, anonymous intranet client",
             ));
         }
         let req = self.http.get(self.endpoint(&["access", "config"])?);
         let config: Config = public(req, StatusCode::OK).await?;
+        if config.mode != "intranet" {
+            return Err(other_mode);
+        }
         if !config.matches(self) {
             return Err(Error::Protocol);
         }
+        Ok(())
+    }
+
+    pub async fn device_access(&self) -> Result<DeviceAccess<'_>> {
+        self.check_intranet(Error::Protocol).await?;
         Ok(DeviceAccess(self))
     }
 }

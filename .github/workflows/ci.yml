@@ -24,7 +24,7 @@ jobs:
       - name: Install local test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-16 postgresql-client-16 nginx python3-yaml python3-jsonschema
+          sudo apt-get install -y postgresql-16 postgresql-client-16 nginx python3-yaml python3-jsonschema python3-cryptography
           npm install --global --ignore-scripts pnpm@10.34.10
           rustup show active-toolchain
       - name: Check contracts, Rust, console, temporary databases and unpacked lab

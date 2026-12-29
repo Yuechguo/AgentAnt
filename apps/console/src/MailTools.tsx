@@ -7,6 +7,8 @@ import type { Delivery, Message, ReceiptState } from './protocol'
 import { acknowledge, messageReceipts, readThread } from './receipts'
 
 export function References({ mail }: { mail: Pick<Message, 'asset_refs' | 'context_refs' | 'task_id'> }) {
+  const { session } = useDesk()
+  if (session.temporary) return null
   return <>
     {mail.asset_refs?.map(ref => <EvidenceLink asset={ref} task={mail.task_id ?? undefined} key={pinLabel(ref)} />)}
     {mail.context_refs?.map(ref => <CardLink card={ref} task={mail.task_id ?? undefined} key={`${ref.id}@${ref.version}`} />)}

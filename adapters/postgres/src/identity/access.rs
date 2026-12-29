@@ -17,12 +17,19 @@ use uuid::Uuid;
 const REALM: &str = "intranet";
 
 impl Database {
-    pub async fn connect_intranet(url: &str) -> Result<Self> {
+    pub async fn connect_intranet(url: &str, group_key: bool) -> Result<Self> {
         let options: PgConnectOptions = url.parse().map_err(db_error)?;
         if !options.get_socket().is_some_and(|p| p.is_absolute()) {
             return Err(Error::Invalid);
         }
-        let db = Self::connect_with(options.options([("agentant.intranet", "on")])).await?;
+        let db = Self::connect_with(options.options([
+            ("agentant.intranet", "on"),
+            (
+                "agentant.group_key_join",
+                if group_key { "on" } else { "off" },
+            ),
+        ]))
+        .await?;
         let restricted: bool = sqlx::query_scalar(
             "SELECT current_user='ant_proxy' AND current_setting('agentant.intranet',true)='on'
                 AND current_setting('agentant.issuer',true) IS NULL
