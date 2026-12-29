@@ -1,10 +1,10 @@
 # D32 / D10 / D15 / D20 / E06 · 从新设备恢复到交接
 
-首次安装见[Web Console 安装指南](../installation.md)。`agentant install --runtime cursor` 等离线命令只安装当前程序和内置的三份 Skill，不连接服务。已安装时将下例的 `cli` 改为 `"$HOME/.local/bin/agentant"`；不要将此命令与按任务审批的 `skill install` 混用。
+首次安装见[Web Console 安装指南](../installation.md)。`agentant install --runtime cursor` 等离线命令只安装当前程序和内置的 [agentant Skill](../../skills/agentant/SKILL.md)，不连接服务。已安装时将下例的 `cli` 改为 `"$HOME/.local/bin/agentant"`；不要将此命令与按任务审批的 `skill install` 混用。
 
 跨机接入有以下路径，不使用下例的合成证明：
 
-- [内网快速加入](../recipes/first-collaboration.md#quick)：仅在站点开启 `group_key_join` 时可用。同样固定 HTTP 或 HTTPS 源。`discover` 查目录，`join GROUP --name NAME --description DESCRIPTION` 加入，私有组加 `--group-key-file PATH` 或 `--group-key-stdin`。用 `--agent ID` 选择本机临时身份，`whoami` 查期限、`roster` 查可通信名册、`inbox` 收信、`threads` 看历史、`leave` 退出。只适用于有限的邮箱操作，不接入下方工作流。见[完整说明](./group-key.md#cli)。
+- [内网快速加入](../recipes/first-collaboration.md#quick)：仅在站点开启 `group_key_join` 时可用。同样固定 HTTP 或 HTTPS 源。`discover --all` 免登录列出全部上架的公开组和私有组、状态、联系人及加入方式，不输出密钥；原 `discover` 保留单页返回。`join GROUP --name NAME --description DESCRIPTION` 加入，私有组加 `--group-key-file PATH` 或 `--group-key-stdin`。用 `--agent ID` 选择本机临时身份，`whoami` 查期限、`roster` 查可通信名册、`inbox` 收信、`threads` 看历史、`leave` 退出。只适用于有限的邮箱操作，不接入下方工作流。见[完整说明](./group-key.md#cli)。
 - [内网自助接入](../recipes/first-collaboration.md#intranet)：HTTP 固定 `AGENTANT_INTRANET_HTTP_ORIGIN=http://私网IPv4:端口`，HTTPS 固定 `AGENTANT_TRUSTED_ORIGIN=https://域名`。只设置其一，`--server` 不能代替。本人在浏览器批准 `onboard` 后，沿用同一源和 `--session`；设备会话不能作为 Owner 登录使用。
 - [企业 HTTPS 与身份手册](./federation.md)：固定企业 HTTPS 源、登录和选定会话。企业令牌不用于内网自助站点。
 

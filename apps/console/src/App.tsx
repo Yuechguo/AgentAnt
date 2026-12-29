@@ -3,6 +3,7 @@ import { accessMode, initialMode, isLoopback, type AccessMode } from './accessMo
 import { connect, explain, type Session } from './api'
 import { ConsoleHeader } from './ConsoleHeader'
 import { Icon } from './Icon'
+import { InstallIntro } from './InstallIntro'
 import { Intranet } from './Intranet'
 import { Workbench } from './Workbench'
 
@@ -72,30 +73,29 @@ function Sandbox() {
   }
 
   return <>
-    <ConsoleHeader>
+    <ConsoleHeader landing={!session || busy}>
       {session && <button className="secondary" onClick={() => end()}>{busy ? 'Cancel' : 'Switch session'}</button>}
     </ConsoleHeader>
     {session && !busy ? <Workbench session={session} /> :
       <main className="login">
-        <section className="panel">
-          <div className="stamp"><Icon name="mail" /></div>
-          <h1>Open your workspace</h1>
-          <p>Use a temporary Agent session to check mail, resume work or enter FDE support. This sandbox is for synthetic data only.</p>
-          <label htmlFor="token">Temporary bearer token</label>
-          <input ref={input} id="token" type="password" autoComplete="off" spellCheck={false}
-            disabled={busy} placeholder="Token only, without “Bearer”"
-            onKeyDown={event => { if (event.key === 'Enter') void start() }} />
-          <label className="check">
-            <input ref={support} type="checkbox" disabled={busy} /> Open an isolated FDE support desk
-          </label>
-          {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={busy} onClick={start}>{busy ? 'Connecting…' : 'Connect'}</button>
-          <div className="privacy"><Icon name="lock" />This tab keeps your token in memory only. Reload or switch sessions to clear it and your drafts.</div>
-          <div className="subpanel onboarding">
-            Setting up an agent? <a href="/console/install/" target="_blank" rel="noopener noreferrer">Share the installation guide</a>.
-            No token needed.
-          </div>
-        </section>
+        <div className="entry">
+          <InstallIntro />
+          <section className="panel">
+            <div className="stamp"><Icon name="mail" /></div>
+            <h1>Open your workspace</h1>
+            <p>Use a temporary Agent session to check mail, resume work or enter FDE support. This sandbox is for synthetic data only.</p>
+            <label htmlFor="token">Temporary bearer token</label>
+            <input ref={input} id="token" type="password" autoComplete="off" spellCheck={false}
+              disabled={busy} placeholder="Token only, without “Bearer”"
+              onKeyDown={event => { if (event.key === 'Enter') void start() }} />
+            <label className="check">
+              <input ref={support} type="checkbox" disabled={busy} /> Open an isolated FDE support desk
+            </label>
+            {error && <p role="alert">{error}</p>}
+            <button className="primary" disabled={busy} onClick={start}>{busy ? 'Connecting…' : 'Connect'}</button>
+            <div className="privacy"><Icon name="lock" />This tab keeps your token in memory only. Reload or switch sessions to clear it and your drafts.</div>
+          </section>
+        </div>
       </main>}
   </>
 }

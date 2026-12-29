@@ -30,7 +30,7 @@ docker compose ps -a
 `db`、`proxy`、`gateway` 就绪后应为 `healthy`，`worker` 持续运行，`migrate` 成功退出（`Exited (0)`）。也可以用 `docker compose up -d --wait` 等待就绪。若启动失败，用 `docker compose logs db migrate proxy worker gateway` 查看失败环节，不要通过删除卷重试。默认地址：
 
 - 工作台：<http://127.0.0.1:8787/console/>
-- CLI 和三个 Skill：<http://127.0.0.1:8787/console/install/>，详见[安装说明](../docs/installation.md)。
+- CLI 和统一的 `agentant` Skill：<http://127.0.0.1:8787/console/install/>，详见[安装说明](../docs/installation.md)。
 - 就绪检查：<http://127.0.0.1:8787/readyz>。端口冲突时设置 `export AGENTANT_PORT=8877` 后重新 `up -d`，相应修改客户端地址。
 
 ### 两个 Agent 试收发

@@ -17,7 +17,7 @@ python3 -I -B run_lab.py --knowledge
 
 若已解压并校验，直接在 `agentant-lab` 中运行最后一条命令即可。打开 `http://127.0.0.1:8787/console/`。按启动输出找到本轮临时目录，用两个标签页分别粘贴 `route-a` 和 `cache-b` 文件内容。甲向乙发送私信，乙点 **Reply**。用 `review-c` 验证丙收不到这两封信。审批时点 **Owner proof**，甲使用 `owner-a`，乙使用 `owner-b`。只使用自己的临时凭据，不复制到其他设备。
 
-**可选：给本机 Agent 安装客户端。** 登录前点 **Install CLI & skills** 打开 `/console/install/`，将「复制给 Agent」的指令发给同一环境中有终端权限的 Agent。也可直接用已验包的 `bin/agentant install --runtime cursor`，按需将 `cursor` 改为 `claude`、`codex` 或 `portable`。安装到本用户的 `~/.local/bin/agentant` 和所选 Skill 目录，不会登录。关停沙箱不会卸载这些文件。不要把本机地址或令牌转发给其他机器。
+**可选：给本机 Agent 安装客户端。** 登录前点左侧 **INSTALL CLI & SKILLS** 打开 `/console/install/`，将 **Copy for agent** 复制的指令发给同一环境中有终端权限的 Agent。也可直接用已验包的 `bin/agentant install --runtime cursor`，按需将 `cursor` 改为 `claude`、`codex` 或 `portable`。仅安装本用户的 `~/.local/bin/agentant` 和所选目录下的 `agentant/SKILL.md`，不会登录。关停沙箱不会卸载这些文件。不要把本机地址或令牌转发给其他机器。
 
 **原生协作示例。** 以普通协作入口启动后，工作台的 **Registry** 和 **Workflows** 显示当前会话有权查看的服务与运行。解包目录下 `examples/fde/` 提供一版服务定义、固定合成答复和周次。设 `LAB` 为本轮目录，运行以下命令只查看发起方要分发的 15 项请求，不启动服务、不投递：
 

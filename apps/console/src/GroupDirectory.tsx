@@ -87,7 +87,7 @@ export function GroupSummary({ group }: { group: GroupCard }) {
     </div>
     {group.summary && <p dir="auto" translate="no">{group.summary}</p>}
     <small><Icon name="clock" />ID valid for {duration(group.ttl_seconds)}
-      {' · '}{group.mode === 'private' ? 'Key required' : 'Anyone on this site'}</small>
+      {' · '}{group.mode === 'private' ? 'Ask the owner for a group-key' : 'Join with a name and description'}</small>
   </>
 }
 

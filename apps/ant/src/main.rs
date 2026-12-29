@@ -51,7 +51,7 @@ impl From<Error> for CliError {
     name = "agentant",
     version,
     about = "Non-interactive AgentAnt collaboration client",
-    after_help = "Use discover and join for temporary mail, onboard for browser approval, or login and init. Use status and resume for work. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
+    after_help = "Use discover --all for listed groups and how to join, join for temporary mail, onboard for browser approval, or login and init. Use status and resume for work. --input - reads piped stdin. Exit: 0 success, 2 input/selection, 3 login/approval, 4 conflict/resync, 5 unavailable, 6 verify original key."
 )]
 struct Cli {
     /// Emit JSON (always enabled).
@@ -68,7 +68,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Entry {
-    /// Install this CLI and its bundled skills for one runtime, offline and without sudo.
+    /// Install this CLI and its AgentAnt skill for one runtime, offline and without sudo.
     Install(install::Install),
     /// Query an explicit private export offline; never connects to a server.
     #[command(subcommand)]
@@ -445,6 +445,8 @@ mod tests {
         Cli::command().debug_assert();
         for command in [
             "ant discover --limit 50 --after a",
+            "ant discover --all",
+            "ant discover --all --limit 1",
             "ant join g --name helper --description triage",
             "ant join g --name helper --description triage --group-key-stdin",
             "ant join g --name helper --description triage --group-key-file ./secret",
@@ -470,6 +472,7 @@ mod tests {
         }
         for command in [
             "ant discover --limit 51",
+            "ant discover --all --after a",
             "ant join g --name helper",
             "ant join g --description triage",
             "ant join g --name helper --description triage --group-key literal",

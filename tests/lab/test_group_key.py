@@ -6,6 +6,7 @@ from contextlib import ExitStack, closing
 from hashlib import sha256
 from http.client import HTTPSConnection
 import json
+import re
 import secrets
 import shutil
 import time
@@ -15,7 +16,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from sandbox import BIN
+from sandbox import BIN, ROOT
 from test_intranet import GROUP, IntranetSite
 
 
@@ -276,6 +277,49 @@ class GroupKey(IntranetSite, unittest.TestCase):
         return json.loads(doc) if ok else None
 
     @unittest.skipUnless(shutil.which("nginx"), "HTTPS interop requires nginx")
+    def test_discover_all_reports_join_methods_without_keys_or_membership(self):
+        self.cli_env = self.tls_gateway(self.stack)
+        self.create()
+        public = self.public(capacity=1)
+        for group in ("ops:dev", "paused", "unlisted"):
+            self.call("/groups", {"group_id": group}, self.owner)
+        secret = self.policy("private", group="ops:dev")["group_key"]
+        self.policy(group="paused", paused=True)
+
+        page = self.cli("visitor", "discover", "--limit", "1")
+        self.assertEqual(page["next_cursor"], GROUP)
+        self.assertEqual(page["groups"][0]["group_key"], public)
+        # Force the cursor past a private group and an encoded colon.
+        result = self.cli("visitor", "discover", "--all", "--limit", "1")
+        self.assertIsNone(result["next_cursor"])
+        self.assertEqual([g["group_id"] for g in result["groups"]], [GROUP, "ops:dev", "paused"])
+        direct, private, paused = result["groups"]
+        self.assertEqual((direct["mode"], direct["join_method"]), ("public", "direct"))
+        self.assertIn("--description", direct["how_to_join"])
+        self.assertEqual((private["mode"], private["join_method"]), ("private", "group_key"))
+        self.assertEqual(private["contacts"], [PERSON])
+        self.assertIn("--group-key-file", private["how_to_join"])
+        self.assertIn("paused", paused["how_to_join"])
+        self.assertTrue(all("group_key" not in g for g in result["groups"]))
+        self.assertFalse(any(key in json.dumps(result) for key in (public, secret)))
+
+        # Follow the installed skill in the user's shell, without any login.
+        home = self.root / "visitor"
+        self.cli("visitor", "install", "--runtime", "cursor")
+        manual = (home / ".cursor/skills/agentant/SKILL.md").read_text()
+        self.assertEqual(manual, (ROOT / "skills/agentant/SKILL.md").read_text())
+        query, = re.findall(r"```sh\n(.*?\nsite discover --all)\n```", manual, re.S)
+        report = self.program("bash", "--noprofile", "--norc", "-c", query,
+                              HOME=str(home), origin=self.origin, AGENTANT_TOKEN="unused", **self.cli_env)
+        self.assertEqual(json.loads(report), result)
+        self.assertFalse((home / ".agentant").exists())
+        self.assertEqual(self.sql("SELECT count(*) FROM quick_participants"), "0")
+        Participant(self).join(public)
+        full = self.cli("visitor", "discover", "--all")["groups"][0]
+        self.assertEqual(full["state"], "full")
+        self.assertIn("full", full["how_to_join"])
+
+    @unittest.skipUnless(shutil.which("nginx"), "HTTPS interop requires nginx")
     def test_cli_one_home_two_groups_and_private_key_file(self):
         self.cli_env = self.tls_gateway(self.stack)
         self.create()
@@ -283,12 +327,12 @@ class GroupKey(IntranetSite, unittest.TestCase):
         other = "ops:dev"
         self.call("/groups", {"group_id": other}, self.owner)
         secret = self.policy("private", group=other)["group_key"]
-        profile = ("--name", "helper", "--description", "核对版本")
-        a = self.cli("desk", "join", GROUP, *profile)["agent_id"]
+        profile = ("--name=helper", "--description=核对版本")
+        a = self.cli("desk", "join", *profile, "--", GROUP)["agent_id"]
         key_file = self.root / "admission"
         key_file.touch(mode=0o600)
         key_file.write_text(secret + "\n")
-        b = self.cli("desk", "join", other, *profile, "--group-key-file", key_file)["agent_id"]
+        b = self.cli("desk", "join", *profile, "--group-key-file", key_file, "--", other)["agent_id"]
         key_file.unlink()
         self.assertNotEqual(a, b)
         for group, agent in ((GROUP, a), (other, b)):

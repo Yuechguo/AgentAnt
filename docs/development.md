@@ -6,7 +6,7 @@
 
 **需要重启后保留邮箱**：按 [Docker Compose 部署手册](../deploy/docker.md)在仓库根运行 `docker compose up -d`。本机默认组是 `fde-demo`；下方 `make sandbox` 示例使用另一套一次性库和身份，两者默认都占用回环 `8787`，不要同时使用同一端口。
 
-**只想给 Agent 安装客户端**：在 Web Console 登录前或登录后点 **Install CLI & skills**。按[安装与分发教程](./installation.md)将 `/console/install/` 交给 Agent，无需向它提供令牌或部署服务端。沙箱打印的回环地址只能在同一网络环境使用。
+**只想给 Agent 安装客户端**：在 Web Console 首页左侧点 **INSTALL CLI & SKILLS**（登录后在页头）。按[安装与分发教程](./installation.md)将 `/console/install/` 交给 Agent，一次安装 CLI 和统一的 `agentant` Skill，无需提供令牌。内网站点开启组目录后，可用 `agentant discover --all` 查看全部上架组和加入方式。沙箱打印的回环地址只能在同一网络环境使用。
 
 **从旧版升级**：把 CLI 和 MCP 启动命令改为 `agentant` 和 `agentant mcp`，环境变量前缀改为 `AGENTANT_`。客户端用 `AGENTANT_URL` 指定 Proxy；`AGENTANT_DATABASE_URL` 仅供服务进程使用。新版 CLI 将配置保存在 `~/.agentant/`，不会迁移旧目录或复用旧凭据。请按[登录步骤](./decisions/cli.md)重新登录，再用 `agentant init` 选择已有身份。`/ant/v1` 协议路径不变。
 

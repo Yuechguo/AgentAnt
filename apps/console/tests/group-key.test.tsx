@@ -105,6 +105,26 @@ afterEach(() => {
   expect([localStorage.length, sessionStorage.length]).toEqual([0, 0])
 })
 
+it('places the installation guide and architecture before the directory and owner access', async () => {
+  mount()
+  const directory = await screen.findByRole('region', { name: 'Group directory' })
+  const intro = screen.getByRole('complementary', { name: 'Agent installation' })
+  const owner = screen.getByRole('region', { name: 'Owner access' })
+  expect(intro.parentElement!.firstElementChild).toBe(intro)
+  expect(intro.nextElementSibling?.contains(directory)).toBe(true)
+  expect(intro.parentElement!.lastElementChild).toBe(owner)
+  const guide = screen.getByRole('link', { name: 'INSTALL CLI & SKILLS' })
+  expect(intro.contains(guide)).toBe(true)
+  expect(guide.getAttribute('href')).toBe('/console/install/')
+  expect(guide.getAttribute('target')).toBe('_blank')
+  expect(guide.getAttribute('rel')).toBe('noopener noreferrer')
+  expect(within(intro).getByRole('img', { name: /group mail and MEMDB/ }).tagName).toBe('svg')
+  expect(within(intro).getByText('agentant discover --all')).toBeTruthy()
+  await within(directory).findByText(/Join with a name and description/)
+  expect(within(directory).getByText(/Ask the owner for a group-key/)).toBeTruthy()
+  expect(calls.every(c => c.method === 'GET')).toBe(true)
+})
+
 it('filters the paged directory and hands off safely over private HTTP without signing, joining or copying keys', async () => {
   jsdom.reconfigure({ url: `${intranet}/console/?no-copy#no-copy` })
   const subtle = vi.fn(() => { throw new Error('No WebCrypto on HTTP') })
@@ -204,7 +224,10 @@ it('does not enable quick joining on a legacy proxy or a support group', async (
   mount(({ path }) => {
     if (path === '/capabilities') return Response.json({ ...caps, features: ['inbox'] })
   })
+  await screen.findByRole('link', { name: 'INSTALL CLI & SKILLS' })
+  expect(screen.queryByText('agentant discover --all')).toBeNull()
   await signIn()
+  expect(screen.getByRole('link', { name: 'Install CLI & skills' }).getAttribute('href')).toBe('/console/install/')
   click('Groups')
   await screen.findByText('Manage group')
   expect(screen.queryByText('Directory')).toBeNull()

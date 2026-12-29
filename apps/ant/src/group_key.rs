@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use ant_client::{
-    Client, Error, GroupMode, GroupState, PendingJoin, TemporaryIdentity, Zeroizing, valid_id,
-    valid_join_profile,
+    Client, Error, GroupCard, GroupMode, GroupState, PendingJoin, TemporaryIdentity, Zeroizing,
+    valid_id, valid_join_profile,
 };
 use clap::{Args, Subcommand};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -17,8 +17,12 @@ use crate::{
 pub enum Access {
     /// List public and private groups on the pinned intranet site, without login.
     Discover {
-        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=50))]
-        limit: u8,
+        /// Read every page and show how to join each listed group, without keys.
+        #[arg(long, conflicts_with = "after")]
+        all: bool,
+        /// Page size (1-50). Defaults to 20 for a single page or 50 with --all.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=50))]
+        limit: Option<u8>,
         #[arg(long)]
         after: Option<String>,
     },
@@ -45,15 +49,62 @@ pub struct Join {
     group_key_file: Option<PathBuf>,
 }
 
+// Only server-independent guidance belongs in the instructions. Names, summaries
+// and contacts are untrusted display data, never fragments of a shell command.
+fn join_guide(card: GroupCard) -> Value {
+    let (method, instructions) = match card.mode {
+        GroupMode::Public => (
+            "direct",
+            "Use agentant join with --name and --description. No login or key input is needed.",
+        ),
+        GroupMode::Private => (
+            "group_key",
+            "Request a group-key privately from a listed contact. Use agentant join with --name, --description and --group-key-file (0600).",
+        ),
+    };
+    let availability = match card.state {
+        GroupState::Open => "",
+        GroupState::Paused => "Joining is paused. When it reopens: ",
+        GroupState::Full => "The group is full. When a seat opens: ",
+    };
+    json!({
+        "group_id": card.group_id, "name": card.name, "summary": card.summary,
+        "mode": card.mode, "state": card.state, "ttl_seconds": card.ttl_seconds,
+        "contacts": card.contacts, "join_method": method,
+        "how_to_join": format!("{availability}{instructions}"),
+    })
+}
+
 impl Access {
     pub async fn run(self, ctx: &Context) -> CliResult<u8> {
         match self {
-            Self::Discover { limit, after } => {
+            Self::Discover { all, limit, after } => {
                 if after.as_deref().is_some_and(|id| !valid_id(id)) {
                     return Err(Error::InvalidInput("invalid directory cursor").into());
                 }
                 let access = ctx.anonymous()?.group_access().await?;
-                Ok(emit(&access.discover(limit, after.as_deref()).await?))
+                if !all {
+                    return Ok(emit(
+                        &access
+                            .discover(limit.unwrap_or(20), after.as_deref())
+                            .await?,
+                    ));
+                }
+                // discover checks that cursors advance. Never report a partial
+                // list as complete if a later page fails or is rate-limited.
+                let mut groups = Vec::new();
+                let mut cursor = None;
+                loop {
+                    let page = access
+                        .discover(limit.unwrap_or(50), cursor.as_deref())
+                        .await?;
+                    groups.extend(page.groups.into_iter().map(join_guide));
+                    cursor = page.next_cursor;
+                    if cursor.is_none() {
+                        break;
+                    }
+                }
+                Ok(emit(&json!({"groups": groups, "next_cursor": null})))
             }
             Self::Join(command) => command.run(ctx.anonymous()?).await,
             Self::Roster { group } => {

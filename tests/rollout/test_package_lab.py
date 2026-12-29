@@ -44,7 +44,8 @@ class Package(unittest.TestCase):
 
     def test_repeatable_allowlist_without_home_or_build_metadata(self):
         for extra in (".env", "local/proofs", "target/release/unrelated", f"{CONSOLE}/assets/old.js",
-                      f"{CONSOLE}/install/private", "skills/agentant/other.txt"):
+                      f"{CONSOLE}/install/private", "skills/agentant/other.txt",
+                      "skills/agentant-install/SKILL.md", "skills/agentant-collaboration/SKILL.md"):
             self.add(extra, "synthetic-private")
         output, sha = package(self.root, self.release)
         self.assertEqual((output, sha), package(self.root, self.release))
@@ -64,6 +65,8 @@ class Package(unittest.TestCase):
             download = manifest["files"][f"{CONSOLE}/install/agentant"]
             self.assertEqual(download["sha256"], manifest["files"]["bin/agentant"]["sha256"])
             self.assertFalse(download["executable"])
+            self.assertEqual([p for p in manifest["files"] if "/install/skills/" in p],
+                             [f"{CONSOLE}/install/skills/agentant/SKILL.md"])
             self.assertEqual(len(archive.getnames()), len(manifest["files"]) + 1)
             for item in archive:
                 self.assertTrue(item.isfile() and item.name.startswith("agentant-lab/"))
@@ -90,7 +93,7 @@ class Package(unittest.TestCase):
         self.add(f"{CONSOLE}/install/agentant", "a different build")
         with self.assertRaisesRegex(ValueError, "Mixed build"):
             package(self.root, self.release)
-        self.add("skills/agentant-install/SKILL.md", "updated instructions")
+        self.add("skills/agentant/SKILL.md", "updated instructions")
         with self.assertRaisesRegex(ValueError, "Rebuild the CLI"):
             publish(self.root, self.release)
 

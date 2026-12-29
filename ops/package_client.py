@@ -11,7 +11,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 CONSOLE = "apps/console/dist"
-SKILLS = ("agentant-install", "agentant", "agentant-collaboration")
+SKILLS = ("agentant",)
 ELF_MACHINE = {"x86_64": 62, "aarch64": 183}
 
 
@@ -34,7 +34,7 @@ def platform_version(root):
 
 
 def client_files(root, release, arch, version):
-    # No directory walks: only the matching CLI and its three embedded manuals
+    # No directory walks: only the matching CLI and its embedded skill
     # are public. Nothing from the sandbox, the user's HOME or Library.
     image = read(release / "agentant")
     if (not image.startswith(b"\x7fELF\x02\x01") or not os.access(release / "agentant", os.X_OK)
@@ -58,7 +58,7 @@ def publish(root, release):
     read(dest / "index.html")
     files = client_files(root, release, *platform_version(root))
     # Vite empties dist before each build. Refuse to merge into an existing
-    # kit and write the manifest last, after the download and guides exist.
+    # kit and write the manifest last, after the download and skill exist.
     (dest / "skills").mkdir()
     for name, data in files.items():
         path = dest / name

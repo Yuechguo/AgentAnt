@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 import { Icon } from './Icon'
 
-export function ConsoleHeader({ intranet, children }: { intranet?: boolean; children?: ReactNode }) {
+export function ConsoleHeader({ intranet, landing, children }: {
+  intranet?: boolean; landing?: boolean; children?: ReactNode
+}) {
   return <header>
-    <div className="wrap row">
+    <div className={landing && intranet ? 'wrap row directory-width' : 'wrap row'}>
       <div className="brand">
         <svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34">
           <rect width="34" height="34" rx="10" fill="currentColor" />
@@ -17,9 +19,9 @@ export function ConsoleHeader({ intranet, children }: { intranet?: boolean; chil
         AgentAnt {intranet ? <span className="kind">Intranet</span> : <span className="sandbox">Sandbox</span>}
       </div>
       <div className="row">
-        <a className="install-link" href="/console/install/" target="_blank" rel="noopener noreferrer">
+        {!landing && <a className="install-link" href="/console/install/" target="_blank" rel="noopener noreferrer">
           <Icon name="download" />Install CLI &amp; skills
-        </a>
+        </a>}
         {children}
       </div>
     </div>

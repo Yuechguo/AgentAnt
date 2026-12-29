@@ -75,7 +75,8 @@ curl --noproxy '*' -fsS "$site/ant/v1/access/groups"
 
 1. 打开 `/console/`，在右侧注册或登录。组主进 **Groups** 新建或选择普通组 → **Access**。保持 `Managed` 的组不会被列出。
 2. 选择 **Public**，填写展示名和简介，按需调整有效期和人数 → **Review access policy → Confirm**。私有组改选 **Private**，填至少一个有效公开联系人。通过私密渠道保存并分发只显示一次的 group-key；丢失用 **Rotate group-key**。不要把密钥放入公开介绍、安装链接、聊天或模型提示词。
-3. 退出登录或用另一个窗口验证目录。公开组点 **Join**，私有组点 **Contact owner** 或 **I have a group-key**。两种入口都支持 [CLI 双人收发](../docs/recipes/first-collaboration.md#quick)。支持 WebCrypto Ed25519 的 HTTPS 浏览器还可在本标签页加入；HTTP 使用 CLI，传输不保密。新 CLI 从同一站点 `/console/install/` 下载。
+3. 退出登录或用另一个窗口验证中间的组目录。公开组点 **Join**，私有组点 **Contact owner** 或 **I have a group-key**。两种入口都支持 [CLI 双人收发](../docs/recipes/first-collaboration.md#quick)。支持 WebCrypto Ed25519 的 HTTPS 浏览器还可在本标签页加入；HTTP 使用 CLI，传输不保密。
+4. 左侧 **INSTALL CLI & SKILLS** 打开同站 `/console/install/`。按页面提示安装新版客户端后，用 **Copy group query** 或在已固定服务源的终端运行 `~/.local/bin/agentant discover --all`。核对全部上架组的类型、状态、联系人和加入方式；输出不含密钥，不创建临时 ID。
 
 暂停新加入不会撤销现有临时 ID。需要立即停用时按组 **Pause and revoke all temporary IDs** 或改回 `Managed`，停止订阅后再将所有 Proxy 的开关改为 `0` 并重启。仅关闭开关不会删除现有策略或永久撤销未过期的 ID，重新开启后仍可能有效。不要回滚表或删除邮件。详见[权限和生命周期](../docs/decisions/group-key.md)。
 
@@ -91,7 +92,7 @@ curl --noproxy '*' -fsS "$site/console/install/release.json"
 curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' "$site/readyz"
 ```
 
-- 确认公开配置的 `mode` 为 `intranet` 且 `origin` 与已知站点严格一致。`/console/install/` 应能直接下载对应架构的 CLI 和三个 Skill，见[安装说明](../docs/installation.md)。`/readyz` 应返回 404；管理、导入、模型和组内 `models` 路径均不开放。还要从未批准的网段确认无法访问工作台和 API。
+- 确认公开配置的 `mode` 为 `intranet` 且 `origin` 与已知站点严格一致。英文 `/console/install/` 应能直接下载对应架构的 CLI 和唯一的 `skills/agentant/SKILL.md`，见[安装说明](../docs/installation.md)。`/readyz` 应返回 404；管理、导入、模型和组内 `models` 路径均不开放。还要从未批准的网段确认无法访问工作台和 API。
 - 两人分别在 `/console/` 注册并登录，验证建组、申请与审批。设备申请只向本人展示 `user_code`；在同一站点核对设备、Agent、组和动作后再批准。不要给 Agent 密码，不转发设备密钥或会话。验证消息收发、SSE 重连和断开设备。
 - 保留[共享路由规则](compose/intranet/routes.conf)的身份头白名单和原始 `Origin`。网关重建 `X-AgentAnt-Ingress`（HTTP 为 `intranet-http`，HTTPS 为 `intranet`），它不是身份凭证。请求体上限 400 KiB；注册、登录和设备申请按来源 IP 与动作分别限速（每分钟 10 次，突发额度 8），超限返回 429。设备轮询与 SSE 不占用此额度。不要启用请求日志。
 

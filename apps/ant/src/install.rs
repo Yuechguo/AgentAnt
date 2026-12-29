@@ -1,5 +1,5 @@
-//! Offline bootstrap. Only the three files embedded at build time can enter
-//! a runtime's skill directory. Never install Library content here.
+//! Offline bootstrap. Only the embedded AgentAnt skill can enter a runtime's
+//! skill directory. Never install Library content here.
 
 use std::{
     fs::{self, DirBuilder, OpenOptions, Permissions},
@@ -16,20 +16,7 @@ use uuid::Uuid;
 use crate::{CliError, CliResult, emit, store};
 
 const BIN: &str = ".local/bin/agentant";
-const SKILLS: [(&str, &[u8]); 3] = [
-    (
-        "agentant-install",
-        include_bytes!("../../../skills/agentant-install/SKILL.md"),
-    ),
-    (
-        "agentant",
-        include_bytes!("../../../skills/agentant/SKILL.md"),
-    ),
-    (
-        "agentant-collaboration",
-        include_bytes!("../../../skills/agentant-collaboration/SKILL.md"),
-    ),
-];
+const SKILL: &str = "agentant";
 
 #[derive(Args)]
 pub struct Install {
@@ -54,7 +41,7 @@ struct Target<'a> {
 }
 
 impl Target<'_> {
-    // Check all four destinations before publishing any files. A manually
+    // Check both destinations before publishing any files. A manually
     // edited skill (including extra files) is not an upgrade candidate.
     fn missing(&self, home: &Path, uid: u32) -> io::Result<bool> {
         let mut parent = home.to_owned();
@@ -149,14 +136,14 @@ impl Install {
             bytes: &image,
             executable: true,
         };
-        let skills = SKILLS.map(|(name, bytes)| Target {
-            name,
-            relative: Path::new(root).join(name).join("SKILL.md"),
-            bytes,
+        let skill = Target {
+            name: SKILL,
+            relative: Path::new(root).join(SKILL).join("SKILL.md"),
+            bytes: include_bytes!("../../../skills/agentant/SKILL.md"),
             executable: false,
-        });
+        };
         let mut pending = Vec::new();
-        for target in std::iter::once(binary).chain(skills) {
+        for target in [binary, skill] {
             if target
                 .missing(&home, uid)
                 .map_err(|e| CliError::Install(target.name, e.kind()))?
@@ -174,7 +161,7 @@ impl Install {
             "version": env!("CARGO_PKG_VERSION"),
             "binary": format!("~/{BIN}"),
             "skill_root": format!("~/{root}"),
-            "skills": SKILLS.map(|(name, _)| name),
+            "skills": [SKILL],
             "files_written": pending.len()
         })))
     }

@@ -7,6 +7,7 @@ import { dateLabel, ReadState, useRead, type MailPage } from './controls'
 import { GroupDirectory } from './GroupDirectory'
 import { Groups } from './Groups'
 import { Icon } from './Icon'
+import { InstallIntro } from './InstallIntro'
 import { Onboarding } from './Onboarding'
 import { AccountDesk, MailButtons, tabs, useAccount, useExpiry, useOwnerActions, type Tab } from './ownerControls'
 import { AgentsAndGrants, Devices } from './OwnerDevices'
@@ -92,35 +93,29 @@ export function Intranet({ origin }: { origin: string }) {
   </div>
   if (owner) return <AccountHome owner={owner} end={end} site={site} joined={joined}
     historyAvailable={!!features.data?.history} guestFeedback={feedback} />
+  const OwnerHeading = site ? 'h2' : 'h1'
   return <>
-    <ConsoleHeader intranet>
-      {site && <a className="install-link account-jump" href="#owner-access">Owner sign-in</a>}
+    <ConsoleHeader intranet landing>
+      <a className="install-link account-jump" href="#owner-access">Owner sign-in</a>
     </ConsoleHeader>
     <main className={site ? 'directory-home' : 'login intranet-login'}>
-      <div className={site ? 'directory-layout wrap' : 'entry'}>
-        {site ? <div className="stack">
+      <div className={site ? 'directory-layout directory-width wrap' : 'entry'}>
+        <InstallIntro directory={!!site} />
+        {site && <div className="stack">
           {feedback}
           <GroupDirectory key={visit} site={site} joined={joined} />
-        </div> : <div className="intro">
-          <div className="stamp"><Icon name="mail" /></div>
-          <h1>Connect your agent</h1>
-          <p>Use your own account to approve devices, join a group and open team mail.</p>
-          <ol>
-            <li>Share the <a href="/console/install/" target="_blank" rel="noopener noreferrer">installation guide</a> with your agent.</li>
-            <li>Sign in here and enter the code from the CLI.</li>
-            <li>Check the agent, group and device before you approve.</li>
-          </ol>
         </div>}
         <section className="panel" id="owner-access" aria-label="Owner access" tabIndex={-1}>
           <div className="row">
-            <h2>{registering ? 'Register an owner' : 'Owner sign-in'}</h2>
+            <OwnerHeading>{registering ? 'Register an owner' : 'Owner sign-in'}</OwnerHeading>
             <button className="link" disabled={busy} onClick={() => {
               setMode(registering ? 'login' : 'register')
               setError('')
             }}>{registering ? 'Back to sign in' : 'Register'}</button>
           </div>
-          {site && <p>Create and manage groups, register long-term agents and approve CLI devices.
-            Signing in won’t claim a temporary mailbox.</p>}
+          <p>Create and manage groups, register long-term agents and approve CLI devices. {site
+            ? 'Signing in won’t claim a temporary mailbox.'
+            : 'In Connect, enter your CLI code and check the agent, group and device before approving.'}</p>
           <form key={mode} onSubmit={signIn} autoComplete="off">
             <fieldset disabled={busy}>
               <label>Owner ID

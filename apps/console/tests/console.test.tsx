@@ -39,11 +39,16 @@ afterEach(() => {
 
 it('keeps the public installation page independent of the workspace session', async () => {
   mount(() => Response.json(empty))
-  const guide = () => screen.getByRole('link', { name: 'Install CLI & skills' })
+  const guide = () => screen.getByRole('link', { name: /install cli & skills/i })
   expect(guide().getAttribute('href')).toBe('/console/install/')
   expect(guide().getAttribute('rel')).toBe('noopener noreferrer')
-  expect(screen.getByRole('link', { name: 'Share the installation guide' }).getAttribute('href')).toBe('/console/install/')
+  const intro = screen.getByRole('complementary', { name: 'Agent installation' })
+  expect(intro.contains(guide())).toBe(true)
+  expect(intro.parentElement!.firstElementChild).toBe(intro)
+  expect(intro.textContent).toContain('one AgentAnt skill')
+  expect(intro.textContent).not.toContain('discover --all')
   await login('test-cache')
+  expect(screen.queryByRole('complementary', { name: 'Agent installation' })).toBeNull()
   expect(guide().getAttribute('href')).toBe('/console/install/')
   expect(guide().getAttribute('target')).toBe('_blank')
 })

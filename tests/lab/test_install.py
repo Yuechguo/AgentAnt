@@ -30,7 +30,7 @@ class Install(unittest.TestCase):
         return json.loads(result.stderr if status else result.stdout)
 
     def test_install_skill_only_downloads_directly_from_canonical_private_http_origins(self):
-        text = (ROOT / "skills/agentant-install/SKILL.md").read_text()
+        text = (ROOT / "skills/agentant/SKILL.md").read_text()
         recipe, = re.findall(r"```bash\n(.*?)\n```", text, re.S)
         # Replace curl, not the address check. No machine is contacted.
         script = "curl() { printf '%s\\n' \"$@\" >&2; return 1; }\n" + recipe
@@ -55,25 +55,26 @@ class Install(unittest.TestCase):
             self.assertEqual((result.returncode, result.stderr), (2, ""), host)
         self.assertFalse(list(self.home.iterdir()))
 
-    def test_one_cli_and_exactly_three_bundled_skills_per_selected_runtime(self):
-        skills = {"agentant-install", "agentant", "agentant-collaboration"}
+    def test_one_cli_and_one_unified_skill_per_selected_runtime(self):
         for runtime, folder in (("cursor", ".cursor/skills"), ("claude", ".claude/skills"),
                                 ("codex", ".agents/skills"), ("portable", ".local/share/agentant/skills")):
             info = self.install(runtime)
-            self.assertEqual(info["files_written"], 4 if runtime == "cursor" else 3)
+            self.assertEqual(info["files_written"], 2 if runtime == "cursor" else 1)
             self.assertEqual(info["skill_root"], f"~/{folder}")
-            self.assertEqual(set(info["skills"]), skills)
-            self.assertEqual({p.name for p in (self.home / folder).iterdir()}, skills)
-            for name in skills:
-                path = self.home / folder / name / "SKILL.md"
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-                self.assertEqual(path.read_bytes(), (ROOT / "skills" / name / "SKILL.md").read_bytes())
-                _, header, body = path.read_text().split("---", 2)
-                meta = yaml.safe_load(header)
-                self.assertEqual(meta["name"], name)
-                self.assertTrue(meta["description"] and body.strip())
-                if name == "agentant-install":
-                    self.assertIs(meta["disable-model-invocation"], True)
+            self.assertEqual(info["skills"], ["agentant"])
+            self.assertEqual({p.name for p in (self.home / folder).iterdir()}, {"agentant"})
+            path = self.home / folder / "agentant/SKILL.md"
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.read_bytes(), (ROOT / "skills/agentant/SKILL.md").read_bytes())
+            self.assertLess(len(path.read_text().splitlines()), 500)
+            _, header, body = path.read_text().split("---", 2)
+            meta = yaml.safe_load(header)
+            self.assertEqual(meta["name"], "agentant")
+            self.assertIn("public and private groups", meta["description"])
+            self.assertNotRegex(body, r"[\u4e00-\u9fff]")
+            for action in ("install --runtime", "discover --all", "--group-key-file", "onboard",
+                           "aa pending", "aa search", "task handshake", "task review", "item release"):
+                self.assertIn(action, body)
             self.assertEqual(self.exe.stat().st_mode & 0o777, 0o700)
             before = self.exe.stat().st_ino
             again = self.install(runtime, program=self.exe)
@@ -82,17 +83,36 @@ class Install(unittest.TestCase):
         self.assertEqual(self.exe.read_bytes(), (BIN / "agentant").read_bytes())
         self.assertFalse((self.home / ".bashrc").exists())
 
+    def cursor_skills(self):
+        # Mirror the installer even on hosts with a group-writable umask.
+        folder = self.home / ".cursor/skills"
+        folder.parent.mkdir(mode=0o700)
+        folder.mkdir(mode=0o700)
+        return folder
+
+    def test_upgrade_does_not_delete_or_rewrite_retired_skill_directories(self):
+        folder = self.cursor_skills()
+        old = [folder / name / "SKILL.md" for name in ("agentant-install", "agentant-collaboration")]
+        for path in old:
+            path.parent.mkdir(mode=0o700)
+            path.write_text("local edits")
+        self.assertEqual(self.install("cursor")["skills"], ["agentant"])
+        for path in old:
+            self.assertEqual(path.read_text(), "local edits")
+
     def test_no_partial_write_on_conflict_or_link(self):
-        skill = self.home / ".cursor/skills/agentant-collaboration/SKILL.md"
-        skill.parent.mkdir(parents=True)
+        skill = self.cursor_skills() / "agentant/SKILL.md"
+        skill.parent.mkdir(mode=0o700)
         skill.write_text("my own skill")
+        skill.chmod(0o600)
         self.assertEqual(self.install("cursor", status=4)["code"], "install_conflict")
         self.assertFalse(self.exe.exists())
-        self.assertFalse((skill.parent.parent / "agentant-install").exists())
+        self.assertEqual(list(skill.parent.parent.iterdir()), [skill.parent])
         self.assertEqual(skill.read_text(), "my own skill")
         (self.home / ".claude").symlink_to(self.home / ".cursor")
         self.install("claude", status=4)
-        self.exe.parent.mkdir(parents=True)
+        self.exe.parent.parent.mkdir(mode=0o700)
+        self.exe.parent.mkdir(mode=0o700)
         self.exe.symlink_to(skill)
         self.install("portable", status=4)
         self.assertEqual(skill.read_text(), "my own skill")

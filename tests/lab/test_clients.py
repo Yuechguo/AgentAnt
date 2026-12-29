@@ -251,6 +251,9 @@ class Launcher(unittest.TestCase):
 
         base = "/console/install/"
         page = get(base).decode()
+        self.assertIn('<html lang="en">', page)
+        self.assertNotRegex(page, r"[\u4e00-\u9fff]")
+        self.assertIn("agentant discover --all", page)
         for path in re.findall(r'(?:src|href)="(/console/assets/[^"]+)"', page):
             self.assertTrue(get(path))
         self.assertIn(f'href="{base}release.json"', page)
@@ -260,14 +263,12 @@ class Launcher(unittest.TestCase):
         expected = (self.bundle / "bin" if self.bundle else BIN.parent / "release") / "agentant"
         with expected.open("rb") as binary:
             self.assertEqual(release["sha256"], hashlib.file_digest(binary, "sha256").hexdigest())
-        manuals = {}
-        for name in ("agentant-install", "agentant", "agentant-collaboration"):
-            path = f"skills/{name}/SKILL.md"
-            self.assertIn(f'href="{base}{path}"', page)
-            manuals[name] = get(base + path)
-            self.assertEqual(manuals[name], (ROOT / path).read_bytes())
+        path = "skills/agentant/SKILL.md"
+        self.assertEqual(set(re.findall(r'href="(/console/install/skills/[^"]+)"', page)), {base + path})
+        manual = get(base + path)
+        self.assertEqual(manual, (ROOT / path).read_bytes())
         # Only run the recipe after matching it to this reviewed checkout.
-        recipe, = re.findall(r"```bash\n(.*?)\n```", manuals["agentant-install"].decode(), re.S)
+        recipe, = re.findall(r"```bash\n(.*?)\n```", manual.decode(), re.S)
         home = Path(self.enterContext(TemporaryDirectory(prefix="ant-client-")))
         origin = f"http://127.0.0.1:{port}"
         env = {**clean_env(home), "origin": origin, "runtime": "cursor",
@@ -286,8 +287,8 @@ class Launcher(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[-1], f"agentant {release['version']}")
         exe = home / ".local/bin/agentant"
         self.assertEqual(hashlib.sha256(exe.read_bytes()).hexdigest(), release["sha256"])
-        for name, body in manuals.items():
-            self.assertEqual((home / ".cursor/skills" / name / "SKILL.md").read_bytes(), body)
+        self.assertEqual({p.name for p in (home / ".cursor/skills").iterdir()}, {"agentant"})
+        self.assertEqual((home / ".cursor" / path).read_bytes(), manual)
         self.assertFalse((home / ".agentant").exists())
 
         # Separate synthetic user login. Nothing from the installer signs in.

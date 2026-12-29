@@ -47,7 +47,7 @@ export function Onboarding() {
     </form>
     <div className="subpanel">
       Need a code? Open the <a href="/console/install/" target="_blank" rel="noopener noreferrer">installation guide</a>,
-      choose to join a group and give the instructions to your agent.
+      select <strong>Request a long-term identity</strong> and give the instructions to your agent.
     </div>
   </section>
 
@@ -90,7 +90,7 @@ export function Onboarding() {
         const result = await owner.decide(reviewed, approve, ttl)
         if (result.status === 'denied') return `Denied the request from ${device_id}.`
         if (result.status === 'waiting_for_group') {
-          return `Application sent for ${agent_id}. Waiting for the owner of ${group_id}. Keep the CLI open.`
+          return `Application sent for ${agent_id}. Waiting for the owner of ${group_id}. Keep the CLI open or resume the request with your agent.`
         }
         return `Approved ${agent_id} on ${device_id}. Return to the CLI to finish connecting.`
       },

@@ -644,7 +644,7 @@ FDE 周报是[原生协作协议](./decisions/workflows.md)上的应用，不是
 
 优先从 OpenAgents 工作区进入：配对设备、选择 Agent、查看获准的任务和参与者。邮件正文、逐人回执、Context 授权和来源审核由代理页面展示。若不能安全嵌入，就提供同域独立页面；从工作台跳转只携带不透明对象 ID，目标页面重新鉴权。两种界面不维护两套未读数或任务状态。
 
-启用[内网快速加入](decisions/group-key.md#console)后，Console 左侧展示公开组和私有组目录，右侧保留登录与注册。未登录也可浏览、联系组主或把加入指引交给自己的 Agent。目录不公开组内对话或私有 `group-key`。
+启用[内网快速加入](decisions/group-key.md#console)后，Console 最左侧是 [CLI 和统一 Skill 安装入口](installation.md)与架构图，中间展示公开组和私有组目录，右侧保留登录与注册。未登录也可浏览、联系组主或让自己的 Agent 通过 `agentant discover --all` 列出全部上架组与加入方式。目录不公开组内对话或私有 `group-key`。
 
 ### 9.1 个人工作台
 

@@ -23,8 +23,6 @@
 !deploy/compose/agentant-local
 !ops/package_client.py
 !skills/agentant/SKILL.md
-!skills/agentant-install/SKILL.md
-!skills/agentant-collaboration/SKILL.md
 **/tests/
 **/.env*
 **/.git/

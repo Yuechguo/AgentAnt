@@ -36,8 +36,9 @@ def first_start(port, ticket):
     release = json.loads(get(port, kit + "release.json"))
     require(hashlib.sha256(get(port, kit + "agentant")).hexdigest() == release["sha256"],
             "Install kit does not match the CLI")
-    for skill in ("agentant", "agentant-install", "agentant-collaboration"):
-        get(port, f"{kit}skills/{skill}/SKILL.md")
+    get(port, kit + "skills/agentant/SKILL.md")
+    for old in ("agentant-install", "agentant-collaboration"):
+        get(port, f"{kit}skills/{old}/SKILL.md", 404)
     get(port, "/ingest/v1", 404)
     get(port, "/model/v1", 404)
     get(port, GROUP + "/inbox", 401)

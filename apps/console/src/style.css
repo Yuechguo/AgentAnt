@@ -55,6 +55,7 @@ header .wrap { min-height: 72px; }
 .login {
   min-height: calc(100dvh - 73px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 2rem 4% 7vh;
   background: radial-gradient(ellipse at center, #ddefe5 0%, transparent 68%);

@@ -9,6 +9,19 @@ function anonymous(): RequestInit {
   }
 }
 
+// Checking the feature does not read the directory or create a participant.
+// An older site or an unavailable directory must not block installation.
+async function hasDirectory() {
+  try {
+    const response = await fetch('/ant/v1/capabilities', anonymous())
+    if (response.status !== 200) return false
+    const caps = await response.json() as { api_version?: unknown; features?: unknown }
+    return caps?.api_version === '1' && Array.isArray(caps.features) && caps.features.includes('group_key_join')
+  } catch {
+    return false
+  }
+}
+
 export async function setupInstallation(page: HTMLElement, address: URL) {
   const runtime = page.querySelector<HTMLSelectElement>('#runtime')!
   const prompt = page.querySelector<HTMLElement>('#prompt')!
@@ -17,32 +30,38 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
   const copyPrompt = page.querySelector<HTMLButtonElement>('#copy-prompt')!
   const copyLink = page.querySelector<HTMLButtonElement>('#copy-link')!
   const onboarding = page.querySelector<HTMLElement>('#onboarding')!
+  const discovery = page.querySelector<HTMLElement>('#discovery')!
+  const discover = page.querySelector<HTMLInputElement>('#discover')!
+  const query = page.querySelector<HTMLElement>('#query')!
   const onboard = page.querySelector<HTMLInputElement>('#onboard')!
   const fields = page.querySelector<HTMLElement>('#onboard-fields')!
   const ids = ['agent', 'group', 'device'].map(id => page.querySelector<HTMLInputElement>(`#${id}`)!)
   const local = isLoopback(address)
   const secure = address.protocol === 'https:' && /^[a-z0-9.-]+$/.test(address.hostname)
-  const candidate = (secure || isIntranetHttp(address)) && address.origin === location.origin
+  const candidate = (secure || isIntranetHttp(address)) && address.origin === location.origin && !address.username && !address.password
   const mode = candidate ? await accessMode() : undefined
   const verified = typeof mode === 'object' && mode.origin === address.origin
   if (address.username || address.password || (!secure && !(address.protocol === 'http:' && (local || verified)))) {
     feedback.className = 'problem'
-    feedback.textContent = '请从配置的内网站点、可信 HTTPS 安装页或本机沙箱打开。'
+    feedback.textContent = 'Use the configured intranet address, a trusted HTTPS installation page or a local sandbox.'
     return
   }
   const url = `${address.origin}/console/install/`
+  const setting = secure ? 'AGENTANT_TRUSTED_ORIGIN' : 'AGENTANT_INTRANET_HTTP_ORIGIN'
+  const cli = `${setting}=${address.origin} ~/.local/bin/agentant`
   page.querySelector<HTMLElement>('#loopback')!.hidden = !local
+  page.querySelector<HTMLElement>('#http')!.hidden = secure || local
   link.textContent = url
-  if (local) copyLink.textContent = '复制本机链接'
+  if (local) copyLink.textContent = 'Copy local link'
 
-  async function copy(element: HTMLElement, message: string) {
+  async function copy(element: HTMLElement, message: string, status = feedback) {
     try {
       await navigator.clipboard.writeText(element.textContent!)
-      feedback.textContent = message
+      status.textContent = message
     } catch {
       element.focus()
       window.getSelection()?.selectAllChildren(element)
-      feedback.textContent = '浏览器无法写入剪贴板，请手动复制选中的文字。'
+      status.textContent = 'Clipboard unavailable. Copy the selected text manually.'
     }
   }
 
@@ -58,12 +77,15 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
     const digest = page.querySelector<HTMLElement>('#digest')!
     digest.textContent = `SHA-256 · ${sha256}`
     digest.hidden = false
-    onboard.checked = false
+    discover.checked = onboard.checked = false
     function updatePrompt() {
-      const target = runtime.value === 'auto' ? '当前运行环境（不确定时先问我）' : runtime.value
-      prompt.textContent = `请按 ${url} 的安装说明，为当前用户安装 AgentAnt CLI 和三个 Skill，目标是${target}。\n` +
-        `先读取该目录下的 skills/agentant-install/SKILL.md 和 release.json。只安装 Linux ${arch} v${version}，执行前核对 SHA-256：${sha256}。\n` +
-        '不使用 sudo，不覆盖冲突文件，不读取凭据或代我登录。完成后报告版本和安装路径。'
+      const target = runtime.value === 'auto' ? 'the current runtime (ask me if unsure)' : runtime.value
+      prompt.textContent = `Install the AgentAnt CLI and the agentant skill for my account in ${target}.\n` +
+        `Read skills/agentant/SKILL.md and release.json at ${url}\n` +
+        `Before running the CLI, verify Linux ${arch}, v${version} and SHA-256: ${sha256}.\n` +
+        (!secure && !local ? 'Confirm this HTTP site and digest with me independently first. ' : '') +
+        'Do not use sudo, overwrite conflicts, read credentials or sign in for me. Report the version and paths.'
+      if (!discovery.hidden && discover.checked) prompt.textContent += `\nAfter installation: ${query.textContent}`
       feedback.textContent = ''
       feedback.className = ''
       copyPrompt.disabled = false
@@ -77,33 +99,42 @@ export async function setupInstallation(page: HTMLElement, address: URL) {
       if (!valid.every(Boolean)) {
         copyPrompt.disabled = true
         feedback.className = 'problem'
-        feedback.textContent = '请填写有效的 Agent ID、组名和设备名。'
+        feedback.textContent = 'Enter a valid agent ID, group ID and device ID.'
         return
       }
       const [agent, group, device] = values
-      const setting = secure ? 'AGENTANT_TRUSTED_ORIGIN' : 'AGENTANT_INTRANET_HTTP_ORIGIN'
-      prompt.textContent += '\n安装成功后，我另行授权你在当前设备发起以下接入申请：\n' +
-        `${setting}=${address.origin} ~/.local/bin/agentant onboard --agent ${agent} --group ${group} --device ${device}\n` +
-        `请立即把 user_code 单独报告给我，等待我在 ${address.origin}/console/ 核对后亲自批准。不要代我审批、索要密码或发送令牌。` +
-        `如需组主审批，请报告等待状态。接入成功后沿用相同的 ${setting} 和返回的 --session，用 whoami、doctor 和 status 核对 ${agent} 与 ${group}，再按我的要求协作。`
+      prompt.textContent += '\nAfter installation I also authorize this device request:\n' +
+        `${cli} onboard --agent ${agent} --group ${group} --device ${device} --start-only\n` +
+        `Tell only me the user_code. Wait for my approval at ${address.origin}/console/. Never approve for me or share tokens. ` +
+        `After I confirm, use the same origin and HOME with onboard --resume USER_CODE. Report if waiting for the group owner. ` +
+        `When ready, use the returned --session to verify ${agent} in ${group} with whoami, doctor and status.`
     }
     updatePrompt()
     runtime.addEventListener('change', updatePrompt)
     copyPrompt.addEventListener('click', () => {
       updatePrompt()
-      if (!copyPrompt.disabled) void copy(prompt, '指令已复制，粘贴给你的 Agent 即可。')
+      if (!copyPrompt.disabled) void copy(prompt, 'Instructions copied. Paste them into your agent.')
     })
-    copyLink.addEventListener('click', () => copy(link, local ? '已复制本机链接。' : '已复制不含身份信息的安装页链接。'))
+    copyLink.addEventListener('click', () => copy(link, local ? 'Local link copied.' : 'Installation link copied without account details.'))
     runtime.disabled = copyLink.disabled = false
     if (verified) {
       onboarding.hidden = false
       onboard.addEventListener('change', updatePrompt)
       fields.addEventListener('input', updatePrompt)
       fields.addEventListener('change', updatePrompt)
+      if (await hasDirectory()) {
+        query.textContent = `Run ${cli} discover --all\n` +
+          'List every published public and private group with its ID, purpose, status, ID lifetime, contacts and how to join. ' +
+          'Do not show keys, contact anyone or join a group during this query.'
+        discovery.hidden = page.querySelector<HTMLElement>('#group-query')!.hidden = false
+        discover.addEventListener('change', updatePrompt)
+        page.querySelector('#copy-query')!.addEventListener('click', () =>
+          copy(query, 'Group query copied.', page.querySelector<HTMLElement>('#query-feedback')!))
+      }
     }
   } catch {
     feedback.className = 'problem'
-    feedback.textContent = '未取得有效的客户端清单，已暂停分发。请管理员检查 make console-build 的发布结果。'
+    feedback.textContent = 'Release information is missing or invalid. Installation is paused. Ask the administrator to check the console build.'
   }
 }
 
